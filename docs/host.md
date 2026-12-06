@@ -184,7 +184,10 @@ one topic leaves it answering in the others.
 
 The same module exists in Go, `module/` in this repository, written to
 bcommon's engine-neutral contract (`github.com/lightwebinc/bcommon/module`)
-for a Go overlay host that carries the adapter: `tm_bbox_<name>_<suffix>`
+for a Go overlay host that carries the adapter
+([overlay-engine](https://github.com/lightwebinc/overlay-engine) compiles it in and mounts it
+when `OVERLAY_MODULES` names `bbox`):
+`tm_bbox_<name>_<suffix>`
 for each office `BBOX_OFFICES` names and `ls_bbox` for all of them, with the
 same admissions and refusals (the rules are `boxrec.Admit`, and every
 refusal is raised), the same statuses, evidence cap, retention, restore and
