@@ -274,7 +274,7 @@ $ docker compose --profile cli down -v
   settlement leg and a header source you trust, set `network`, and fund
   each home with `bbox fund -txid` from a payment you send from your own
   wallet to its fund address (the first section of this page). Every carrier, receipt and sweep is then paid for: a
-  funding tree of 32 outputs costs a few thousand satoshis, and a sweep is
+  funding tree of 32 outputs costs about 170 satoshis, and a sweep is
   one small transaction.
 - **The plane.** With a multicast plane, set `mode = plane` and `facade`:
   each object is submitted once and every subscribed host receives it.

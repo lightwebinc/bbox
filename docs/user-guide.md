@@ -25,7 +25,7 @@ is encrypted to you), or answer one you acknowledged as if it were still
 open. What is public: who wrote to whom, when, in which box, and how large
 the envelope is.
 
-What it costs: a sender pays about 9 satoshis an envelope at the default
+What it costs: a sender pays about 6 satoshis an envelope at the default
 fee, the network's rate (its share of a funding tree); a recipient pays the same for a receipt;
 reading the box is free on every conforming host. A host may charge for
 history (section 9).
@@ -112,7 +112,7 @@ fund address 1Kq3...Vb7 (main)
 ```
 
 **Fund the home from your own wallet.** Send a small amount of BSV (10,000
-satoshis is about a thousand envelopes) to the fund address `init`
+satoshis is about fifteen hundred envelopes) to the fund address `init`
 printed, from any wallet you hold coin in. When the payment has one
 confirmation, import it by its txid. `fund -txid` reads the transaction
 and its proof from `chain`, checks the proof against `header_url`, and

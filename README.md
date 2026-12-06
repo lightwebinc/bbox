@@ -54,7 +54,7 @@ office from `~/.bbox/config` ([docs/configuration.md](docs/configuration.md));
 the chain services default to WhatsOnChain (headers, transactions, proofs,
 spends) and GorillaPool's public arcade (broadcast), and your own node or
 header service is the better option. Testnet works the same with
-`-network test`. An envelope costs its sender about 9 satoshis (its share
+`-network test`. An envelope costs its sender about 6 satoshis (its share
 of a 32-output funding tree at the network's rate of 100 satoshis per 1000
 bytes); reading is free.
 
