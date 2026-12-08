@@ -35,14 +35,17 @@ var AdmitKinds = []string{"envelope", "receipt", "sweep", "spend"}
 // each once.
 const RecentAdmissions = 4096
 
-// Refused is raised for every refusal. The engine counts it as a failed
-// topic for this submission and stores nothing.
-type Refused struct {
-	Reason string
-	Detail string
-}
+// Refused is raised for every refusal, so the engine stores nothing and
+// marks nothing spent (bcommon module.Refused). A host answers a final one
+// as a refusal of the object (400) and catch-up does not ask again; one
+// that is not yet (NotYet) is answered as "send it again" (503).
+type Refused = bmodule.Refused
 
-func (r *Refused) Error() string { return "bbox: refused, " + r.Reason + ": " + r.Detail }
+// notYet are the reasons that are not final, whatever the bytes say:
+// an unmined sweep may come again with its proof, and a
+// transaction that claims nothing is a spend once the envelope it spends
+// has arrived.
+var notYet = map[string]bool{"unmined": true, "not-bbox": true}
 
 // ErrNoSubmission is a host that hands the manager a parsed BEEF without
 // the submission's bytes (bcommon module.WithSubmission): the manager
@@ -129,7 +132,7 @@ func (t *TopicManager) Admit(ctx context.Context, raw []byte, held []int) (overl
 		t.host.Metrics().Inc("bbox_refused_total", map[string]string{"reason": reason}, 1)
 		detail := strings.TrimPrefix(err.Error(), "boxrec: ")
 		t.host.Log("tm_bbox refused", map[string]any{"topic": t.Topic, "reason": reason, "detail": detail})
-		return overlay.AdmittanceInstructions{}, &Refused{Reason: reason, Detail: detail}
+		return overlay.AdmittanceInstructions{}, &Refused{App: "bbox", Reason: reason, Detail: detail, NotYet: notYet[reason]}
 	}
 	t.count(a.Kind.String(), hex.EncodeToString(a.Txid[:]))
 	ai := overlay.AdmittanceInstructions{OutputsToAdmit: make([]uint32, 0, len(a.Outputs)), CoinsToRetain: make([]uint32, 0, len(a.Retain))}
