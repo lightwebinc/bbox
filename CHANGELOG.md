@@ -7,6 +7,10 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
+- A refusal is bcommon's `module.Refused` (bcommon v0.42.0, was v0.40.0). overlay-engine
+  answers a final one `400`, and catch-up does not ask for it again; `unmined` and `not-bbox` are
+  "not yet", which an engine that reads deferrals answers `503` and asks for
+  again. Before, every refusal was answered `500`.
 - Documentation: an envelope costs its sender about 6 satoshis (was stated
   as about 9), and a 32-output funding tree about 170 satoshis.
 - Documentation: the host pages lead with the Go module on overlay-engine,
