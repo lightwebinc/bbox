@@ -97,6 +97,29 @@ data flow.
 | Know the defaults and caps, and why each is set where it is | [docs/limits.md](docs/limits.md) |
 | Run a host: the module, its configuration, the terms route, settling, backups, metrics | [docs/host.md](docs/host.md) |
 | Send and read bbox envelopes from another Go program | [docs/packages.md](docs/packages.md) |
+| See what changed, release by release | [CHANGELOG.md](CHANGELOG.md) |
+
+## Status
+
+Built: the command (`init`, `fund`, offices, sending, reading,
+acknowledging, retracting, the priced `history` question and a host's
+payee; [docs/usage.md](docs/usage.md)), the Go host module under `module/`
+for overlay-engine, and the frozen TypeScript host module. The identifiers
+and record formats in [docs/frozen.md](docs/frozen.md) are signed and do not
+change.
+
+Limits, in brief ([docs/spec.md](docs/spec.md) section 15,
+[docs/limits.md](docs/limits.md)):
+
+- Metadata is public: who wrote to whom, when, in which box and office, and
+  the envelope's size. Content, and any payment in it, is not.
+- No forward secrecy: a recipient's compromised identity key opens every
+  envelope sent to it that any host or copy still holds.
+- Retraction and acknowledgement are not erasure.
+- A host can withhold an envelope; reading from several hosts detects it.
+- No push: a recipient polls.
+- The sandbox in [QUICKSTART.md](QUICKSTART.md) runs the frozen TypeScript
+  host (the `bbox-host` image).
 
 ## Build and test
 
@@ -127,6 +150,10 @@ only the codec files (`admit`, `beef`, `boxrec`, `content`, `jcs`,
 `@lightwebinc/bbox-host/codec/<file>.js`. bcommon's TypeScript package is
 its peer. A consumer vendors the tarball and pins it by its hash in its
 lockfile, as with bcommon's.
+
+## Security
+
+Report a vulnerability privately: [SECURITY.md](SECURITY.md).
 
 ## License
 

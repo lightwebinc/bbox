@@ -95,6 +95,18 @@ environment ([host.md](host.md)); a client cannot change it.
 | Authenticated requests remembered, to refuse one sent twice | the last 65536 | fixed | A replay is refused 401 before any signature; the session budget bounds an older one | Not on the plane |
 | Lookup rate a host accepts | host policy | host policy; answers 429 with `Retry-After` | Resolution and lookup are an unauthenticated surface | Same |
 
+## What each party learns
+
+Stated in [spec.md](spec.md); this table only gathers it.
+
+| Party | What it sees | Stated in |
+| --- | --- | --- |
+| An overlay host on the office | `to`, `from`, `box`, `office`, `created`, `expires`, sizes and times, and everything in the BRC-169 envelope outside `content` (handle, tag and domain claims when a sender includes them, a `quoteId`). Not the content, nor any payment or reference in it: a host never sees the plaintext | spec section 15 item 1; sections 4.5 and 10 |
+| Anyone who follows the office's topic | the same as a host on the office | spec section 15 item 1 |
+| Anyone watching the chain | a sender's funding trees and sweeps, which are mined. No envelope: a carrier is never mined | spec sections 1, 6.3 and 6.4 |
+| A host asked a priced question, and its payee | the asker, authenticated under BRC-104, and the payment transaction the asker sends; the payee settles output 0 of it. A free question is answered without authentication | spec section 7.3 |
+| The recipient | the envelope, and its plaintext: the message, any payment and any references | spec sections 4.5 and 10 |
+
 ## Where the numbers come from
 
 **Carrier sizes, measured.** `internal/limits` mints real carriers with

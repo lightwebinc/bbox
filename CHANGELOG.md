@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes. Versions follow [semantic versioning](https://semver.org);
+until 1.0, a minor release may change the configuration.
+
+## Unreleased
+
+### Changed
+
+- Documentation: an envelope costs its sender about 6 satoshis (was stated
+  as about 9), and a 32-output funding tree about 170 satoshis.
+- Documentation: the host pages lead with the Go module on overlay-engine,
+  mounted when `OVERLAY_MODULES` names `bbox`.
+
+## 0.7.3 - 2026-12-06
+
+### Changed
+
+- go-sdk v1.7.11 (was v1.7.8).
+
+## 0.7.2 - 2026-11-25
+
+### Changed
+
+- The images are rebuilt on newer base images. No change to the command,
+  the records or the host module.
+
+## 0.7.1 - 2026-11-24
+
+### Changed
+
+- go-sdk v1.7.8 (was v1.7.5), bcommon v0.40.0 (was v0.37.0), bcommon's
+  devkit v0.2.3.
+
+## 0.7.0 - 2026-11-22
+
+### Changed
+
+- The TypeScript host module and codec package move to `@bsv/sdk` 4.1.2
+  (was 2.7.1) and `@bsv/overlay` 2.8.0 (was 2.3.1).
+- bcommon v0.37.0 (was v0.35.3), in the Go module and as the vendored
+  TypeScript package.
+
+## 0.6.11 - 2026-11-22
+
+### Fixed
+
+- A payment's BEEF inside an envelope is read first as bcommon's guard
+  reads a BEEF, by the Go and the TypeScript check alike: a count or script
+  length written wider than its shortest form, or a data format, has-BUMP
+  byte or BUMP index the specifications do not define, is refused
+  ([docs/spec.md](docs/spec.md) section 4.7). The payment vectors pin each
+  case.
+
+### Changed
+
+- bcommon v0.35.3 (was v0.35.1), bcommon's devkit v0.2.2.
+
+Older versions: [Releases](https://github.com/lightwebinc/bbox/releases).
