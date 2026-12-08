@@ -26,7 +26,7 @@ func ExampleNew() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	env := map[string]string{
 		"BBOX_OFFICES":   "example_office_qzxkvbmwtr",
 		"BBOX_STATE_DIR": dir,
@@ -36,7 +36,7 @@ func ExampleNew() {
 	if err != nil {
 		panic(err)
 	}
-	defer m.Close()
+	defer func() { _ = m.Close() }()
 	var names []string
 	for t := range m.Module.Topics {
 		names = append(names, t)

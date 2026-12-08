@@ -18,11 +18,11 @@ func CheckIdentity(k []byte) error {
 	return nil
 }
 
-// checkName applies the readable part's grammar: 1 to max bytes of
+// checkName applies the readable part's grammar: 1 to limit bytes of
 // lowercase ASCII letters and single underscores, starting and ending with
 // a letter. digits also admits 0 to 9 after the first byte.
-func checkName(s string, max int, digits bool, fail error) error {
-	if len(s) == 0 || len(s) > max {
+func checkName(s string, limit int, digits bool, fail error) error {
+	if len(s) == 0 || len(s) > limit {
 		return fail
 	}
 	for i := 0; i < len(s); i++ {

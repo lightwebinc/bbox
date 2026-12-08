@@ -47,8 +47,10 @@ func priv(k []byte) *ec.PrivateKey {
 	return p
 }
 
-// Sender and Recipient return the test identities' compressed keys.
-func Sender() []byte    { return priv(SenderKey).PubKey().Compressed() }
+// Sender returns the sending test identity's compressed key.
+func Sender() []byte { return priv(SenderKey).PubKey().Compressed() }
+
+// Recipient returns the receiving test identity's compressed key.
 func Recipient() []byte { return priv(RecipientKey).PubKey().Compressed() }
 
 func protoWallet(k []byte) *wallet.ProtoWallet {

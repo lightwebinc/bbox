@@ -24,7 +24,7 @@ func ExampleLockHome() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	unlock, err := send.LockHome(dir)
 	if err != nil {

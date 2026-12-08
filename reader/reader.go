@@ -352,7 +352,7 @@ type Listing struct {
 	Answers []HostAnswer
 }
 
-// Ask asks every host the question, page after page, and compares.
+// List asks every host the question, page after page, and compares.
 func (c *Client) List(ctx context.Context, q Query, to []byte) (*Listing, error) {
 	if len(c.Hosts) == 0 {
 		return nil, errors.New("no overlay host configured (config key hosts, or -hosts)")
@@ -509,7 +509,7 @@ func FetchTerms(ctx context.Context, hc *http.Client, base string) (*Terms, erro
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return nil, err

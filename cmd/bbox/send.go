@@ -185,12 +185,12 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 		}
 		return err
 	}
-	fmt.Fprintf(g.stdout, "sent    %s\noffice  %s\nto      %s\nbox     %s\n", sent.Txid, off, sent.To, box)
+	_, _ = fmt.Fprintf(g.stdout, "sent    %s\noffice  %s\nto      %s\nbox     %s\n", sent.Txid, off, sent.To, box)
 	if sent.Expires > 0 {
-		fmt.Fprintf(g.stdout, "expires %s\n", boxrec.RFC3339(sent.Expires))
+		_, _ = fmt.Fprintf(g.stdout, "expires %s\n", boxrec.RFC3339(sent.Expires))
 	}
 	if sent.Paid > 0 {
-		fmt.Fprintf(g.stdout, "payment %d sat in %s, not broadcast: the recipient internalizes it\n", sent.Paid, sent.PaymentTxid)
+		_, _ = fmt.Fprintf(g.stdout, "payment %d sat in %s, not broadcast: the recipient internalizes it\n", sent.Paid, sent.PaymentTxid)
 	}
 	g.tallies(eng)
 	return nil
@@ -298,7 +298,7 @@ func cmdAck(ctx context.Context, g *global, args []string) error {
 			add(r)
 		}
 		if len(order) == 0 {
-			fmt.Fprintln(g.stdout, "nothing to acknowledge: every envelope read is acknowledged")
+			_, _ = fmt.Fprintln(g.stdout, "nothing to acknowledge: every envelope read is acknowledged")
 			return nil
 		}
 	}
@@ -323,7 +323,7 @@ func cmdAck(ctx context.Context, g *global, args []string) error {
 				g.tallies(eng)
 				return err
 			}
-			fmt.Fprintf(g.stdout, "acknowledged %d envelope(s) in %s with receipt %s\n", n, off, rc.Txid)
+			_, _ = fmt.Fprintf(g.stdout, "acknowledged %d envelope(s) in %s with receipt %s\n", n, off, rc.Txid)
 			ids = ids[n:]
 		}
 	}
@@ -433,7 +433,7 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 				p.vouts = append(p.vouts, v)
 			}
 			if !*yes {
-				fmt.Fprintf(g.stdout, "would sweep %d output(s) of %s, retracting every carrier on them in %s; add -yes\n", len(p.vouts), p.tree, strings.Join(p.offices, ", "))
+				_, _ = fmt.Fprintf(g.stdout, "would sweep %d output(s) of %s, retracting every carrier on them in %s; add -yes\n", len(p.vouts), p.tree, strings.Join(p.offices, ", "))
 				return nil
 			}
 		}
@@ -463,7 +463,7 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 			}
 			return err
 		}
-		fmt.Fprintf(g.stdout, "retracted %d funding output(s) of %s: sweep %s mined at height %d, published to %s\n",
+		_, _ = fmt.Fprintf(g.stdout, "retracted %d funding output(s) of %s: sweep %s mined at height %d, published to %s\n",
 			len(sw.Vouts), p.tree, sw.Txid, sw.Height, strings.Join(sw.Offices, ", "))
 	}
 	g.say("retraction reaches honest hosts only: it is not erasure, and a copy anyone kept stays a copy")
