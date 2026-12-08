@@ -31,6 +31,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
+	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/termsroute"
 
 	"github.com/lightwebinc/bbox/boxrec"
@@ -204,11 +205,14 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 			return nil, errors.New("BBOX_PAYEE_KEY is not a private key")
 		}
 	}
-	headers := strings.TrimSpace(getenv("BBOX_HEADERS_URL"))
-	if headers == "" {
-		headers = strings.TrimSpace(getenv("OVERLAY_CHAIN_TRACKER_URL"))
+	// A host that charges nothing needs no header source, so having none
+	// is refused only below; one that is set and is not a URL is refused
+	// here.
+	src, herr := headers.ModuleSource(getenv, "BBOX_HEADERS_URL")
+	if herr != nil && strings.TrimSpace(getenv("BBOX_HEADERS_URL")) != "" {
+		return nil, herr
 	}
-	c.HeadersURL = headers
+	c.HeadersURL = src
 	charged := false
 	for _, p := range c.Prices {
 		charged = charged || p > 0

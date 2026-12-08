@@ -49,7 +49,7 @@ carrier.
 | `BBOX_LISTEN` | none | `host:port` of the terms route (below) |
 | `BBOX_PRICES` | none | the classes this host prices, for example `history=5,history-after=5`. Only the priceable classes; a price of 0 charges nothing. A class and its `-after` form are priced together or not at all |
 | `BBOX_PAYEE_KEY` | none | the payee's private key, 64 lowercase hex characters: the terms route's BRC-104 identity and the key payments are derived from |
-| `BBOX_HEADERS_URL` | `OVERLAY_CHAIN_TRACKER_URL` | the header source payments are verified against, in the reference host's `/v1` shape |
+| `BBOX_HEADERS_URL` | `OVERLAY_CHAIN_TRACKER_URL` | the header source payments are verified against: the http or https URL of a native source (`/v1/root/<height>`, `/v1/tip`). The host's setting is taken when it is one |
 | `BBOX_SESSIONS` | 10000 | the most BRC-104 sessions the terms route keeps. Past it the least recently used is forgotten |
 | `BBOX_SESSION_TTL` | 600 | seconds a BRC-104 session is kept once idle (not used for a request) |
 | `BBOX_HANDSHAKES_PER_SEC` | 4 | BRC-104 handshakes a second the terms route answers (below); decimals allowed |
