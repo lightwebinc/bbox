@@ -31,6 +31,7 @@ import (
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
+	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/termsroute"
 
 	"github.com/lightwebinc/bbox/boxrec"
@@ -204,17 +205,20 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 			return nil, errors.New("BBOX_PAYEE_KEY is not a private key")
 		}
 	}
-	headers := strings.TrimSpace(getenv("BBOX_HEADERS_URL"))
-	if headers == "" {
-		headers = strings.TrimSpace(getenv("OVERLAY_CHAIN_TRACKER_URL"))
+	// A host that charges nothing needs no header source, so having none
+	// is refused only below; one that is set and is not a URL is refused
+	// here.
+	src, herr := headers.ModuleSource(getenv, "BBOX_HEADERS_URL")
+	if herr != nil && strings.TrimSpace(getenv("BBOX_HEADERS_URL")) != "" {
+		return nil, herr
 	}
-	c.HeadersURL = headers
+	c.HeadersURL = src
 	charged := false
 	for _, p := range c.Prices {
 		charged = charged || p > 0
 	}
 	if charged && (c.Listen == "" || c.PayeeKey == nil || c.HeadersURL == "") {
-		return nil, errors.New("BBOX_PRICES prices a class: BBOX_LISTEN, BBOX_PAYEE_KEY and a header source (BBOX_HEADERS_URL or OVERLAY_CHAIN_TRACKER_URL) are required")
+		return nil, errors.New("BBOX_PRICES prices a class: BBOX_LISTEN, BBOX_PAYEE_KEY and a native header source (BBOX_HEADERS_URL, or OVERLAY_CHAIN_TRACKER_URL when it is an http or https URL) are required")
 	}
 	if len(c.Prices) > 0 && c.Listen == "" {
 		return nil, errors.New("BBOX_PRICES needs BBOX_LISTEN, where the terms document is served")

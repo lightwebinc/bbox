@@ -5,6 +5,15 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Changed
+
+- The module reads its header source by bcommon's `headers.ModuleSource`
+  (bcommon v0.43.0, was v0.42.0), the rule every module has: `BBOX_HEADERS_URL`,
+  else the host's `OVERLAY_CHAIN_TRACKER_URL` when that is a native source.
+  A `BBOX_HEADERS_URL` that is not an http or https URL is now refused at
+  start, and a host setting that is not one is not taken. A host that
+  prices nothing still needs no source.
+
 ## 0.8.0 - 2026-12-08
 
 ### Changed
