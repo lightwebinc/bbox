@@ -107,7 +107,7 @@ on a regtest chain you run, for development and tests).
 | `fee_source` | `static` | `static` (`fee_rate`) or `arc`: the broadcaster's published policy (`GET /v1/policy`), held between `fee_min_rate` and `fee_max_rate`, and `fee_rate` when it cannot be read |
 | `fund_mined_only` | `false` | `fund -beef` refuses a payment that has not mined yet (the flag `-mined-only`) |
 | `header_token` | none | the bearer token a block-headers-service (`bhs:`) asks for |
-| `header_url` | `woc:<network>` on main and test | the header source every proof is checked against: `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, or an overlay bridge's base URL (native `/v1/root/<height>` and `/v1/tip`) |
+| `header_url` | `woc:<network>` on main and test | the header source every proof is checked against: `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, `wallet:URL`, or an overlay bridge's base URL (native `/v1/root/<height>` and `/v1/tip`) |
 | `history_host` | none | the base URL of `ls_bbox` on the host `history` asks and `terms` reads: the host's terms route (spec section 7.4). An origin, with no path: BRC-104 authenticates at the origin's `/.well-known/auth`, and the route answers `/lookup` and `/ls_bbox/terms` at its root |
 | `home` | `~/.bbox` | the identity's home |
 | `hosts` | none | the overlay hosts, comma separated, at most 16: every host a reader asks and compares; in mode `unicast` every host a publisher submits to; in mode `plane` the hosts other than `facade` a sweep must also reach, sent it directly when one does not answer it from the plane |
@@ -159,6 +159,7 @@ is the root of trust for every envelope you read.
 | `bhs:https://host:8080` | a block-headers-service you run; set `header_token` when it asks for one |
 | `arcade:https://host` | an arcade installation's header server |
 | `chaintracks:https://host/v2` | a chaintracks v2 service, public or your own |
+| `wallet:http://127.0.0.1:3321` | a BRC-100 wallet's HTTP interface: the headers the wallet itself follows, so every program that uses the wallet checks proofs against the same ones; each header is held to its work |
 | `https://bridge.example.com/v1` | an overlay bridge's native `/v1/root/<height>` and `/v1/tip` (also what `bbox-devchain` serves) |
 
 ### The chain view

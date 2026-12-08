@@ -93,7 +93,8 @@ global flags:
   -fee-source SRC     static (default) or arc: the broadcaster's published
                       policy, held to -fee-max-rate
   -header-url SOURCE  header source: woc:main, woc:test, bhs:URL,
-                      arcade:URL, chaintracks:URL or a bridge URL
+                      arcade:URL, chaintracks:URL, wallet:URL or a
+                      bridge URL
                       (default woc:<network>)
   -mode MODE          plane (submit once to the facade; the default) or
                       unicast (submit to each of hosts)
