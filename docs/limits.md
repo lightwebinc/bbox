@@ -108,7 +108,7 @@ Stated in [spec.md](spec.md); this table only gathers it.
 | The recipient | the envelope, and its plaintext: the message, any payment and any references | spec sections 4.5 and 10 |
 | Anyone who knows an owner's identity key | which mined funding trees and sweeps are that owner's, and when each mined: the outputs are locked to a key anyone derives from the identity key alone | spec sections 6.1 and 6.3 |
 | The header source, the chain view and the broadcaster (public services by default, each replaceable by one you run) | the caller's network address; the block heights whose roots it checks; the transactions it asks about and the ones it sends to be mined. No envelope | [configuration.md](configuration.md#chain-services) |
-| A name's domain | nothing: `bbox` addresses identity keys and resolves no name. A `handle` or `domain` in an envelope is a claim it carries and does not look up | spec section 4.5 |
+| A name's domain | nothing: `bbox` addresses identity keys and resolves no name. A `handle` or `domain` in an envelope is a claim it carries and does not look up | spec section 4.2 |
 
 ## Where the numbers come from
 
