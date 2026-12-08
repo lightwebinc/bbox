@@ -95,6 +95,19 @@ func TestParseConfig(t *testing.T) {
 	if own, _ := ParseConfig(env(with(base, "BBOX_HEADERS_URL", "http://headers.invalid", "OVERLAY_CHAIN_TRACKER_URL", "http://127.0.0.1:1"))); own.HeadersURL != "http://headers.invalid" {
 		t.Fatal(own.HeadersURL)
 	}
+	// A source of its own that is not a URL is refused; a host setting in
+	// another dialect is not taken, and a host that prices nothing starts
+	// without one.
+	if _, err := ParseConfig(env(with(base, "BBOX_HEADERS_URL", "woc:main"))); err == nil || !strings.Contains(err.Error(), "BBOX_HEADERS_URL") {
+		t.Fatalf("a source that is not a URL: %v", err)
+	}
+	if c, err := ParseConfig(env(with(base, "OVERLAY_CHAIN_TRACKER_URL", "woc:main"))); err != nil || c.HeadersURL != "" {
+		t.Fatalf("a host setting in another dialect: %v, %v", c, err)
+	}
+	if _, err := ParseConfig(env(with(base, "BBOX_PRICES", "history=5,history-after=5", "BBOX_LISTEN", "[::1]:8081",
+		"BBOX_PAYEE_KEY", strings.Repeat("11", 32), "OVERLAY_CHAIN_TRACKER_URL", "woc:main"))); err == nil || !strings.Contains(err.Error(), "native header source") {
+		t.Fatalf("a priced host with no native source: %v", err)
+	}
 	if c, err := ParseConfig(env(with(base, "BBOX_RETENTION_DAYS", "90", "BBOX_MAX_BEEF", "1048576"))); err != nil || c.RetentionDays != 90 || c.MaxBEEF != 1048576 {
 		t.Fatal(c, err)
 	}

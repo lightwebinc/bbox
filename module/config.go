@@ -218,7 +218,7 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 		charged = charged || p > 0
 	}
 	if charged && (c.Listen == "" || c.PayeeKey == nil || c.HeadersURL == "") {
-		return nil, errors.New("BBOX_PRICES prices a class: BBOX_LISTEN, BBOX_PAYEE_KEY and a header source (BBOX_HEADERS_URL or OVERLAY_CHAIN_TRACKER_URL) are required")
+		return nil, errors.New("BBOX_PRICES prices a class: BBOX_LISTEN, BBOX_PAYEE_KEY and a native header source (BBOX_HEADERS_URL, or OVERLAY_CHAIN_TRACKER_URL when it is an http or https URL) are required")
 	}
 	if len(c.Prices) > 0 && c.Listen == "" {
 		return nil, errors.New("BBOX_PRICES needs BBOX_LISTEN, where the terms document is served")
