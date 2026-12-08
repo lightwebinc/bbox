@@ -219,7 +219,7 @@ func parseRefs(v any) ([]Ref, error) {
 		url, _ := member[string](o, "url")
 		digest, _ := member[string](o, "sha256")
 		length, lok := member[Int](o, "length")
-		if !(strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "uhrp://")) || !isLowerHex(digest, 64) || !lok || length < 0 {
+		if (!strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "uhrp://")) || !isLowerHex(digest, 64) || !lok || length < 0 {
 			return nil, fmt.Errorf("%w: refs[%d]", ErrPlaintextShape, i)
 		}
 		r := Ref{URL: url, Length: uint64(length)}

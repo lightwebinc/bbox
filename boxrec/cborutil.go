@@ -5,7 +5,7 @@ import (
 	"github.com/lightwebinc/bcommon/record"
 )
 
-func decodeMap(b []byte, max int) (cbor.Map, error) { return record.DecodeMap(b, max) }
+func decodeMap(b []byte, limit int) (cbor.Map, error) { return record.DecodeMap(b, limit) }
 
 func intKeys(m cbor.Map, last uint64) (*record.Fields, cbor.Map, error) {
 	f, err := record.Split(m, last)

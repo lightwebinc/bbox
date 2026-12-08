@@ -48,17 +48,17 @@ func TestSuppressionAttack(t *testing.T) {
 	if naive.calls != before {
 		t.Fatal("the genuine carrier is a duplicate the manager never sees")
 	}
-	real, _ := vectorEngine(t, engineOpts{})
-	if got := real.submit(worse.beef(t), ""); got != nil {
+	whole, _ := vectorEngine(t, engineOpts{})
+	if got := whole.submit(worse.beef(t), ""); got != nil {
 		t.Fatal("raised: nothing admitted", got)
 	}
-	if real.storage.isApplied(note.Txid, topic) {
+	if whole.storage.isApplied(note.Txid, topic) {
 		t.Fatal("nothing recorded")
 	}
-	if n := real.host.count("bbox_refused_total", map[string]string{"reason": "beef"}); n != 1 {
+	if n := whole.host.count("bbox_refused_total", map[string]string{"reason": "beef"}); n != 1 {
 		t.Fatal(n)
 	}
-	zero(t, real.submit(note.beef(t), ""))
+	zero(t, whole.submit(note.beef(t), ""))
 }
 
 func u32str(a []uint32) []string {

@@ -465,7 +465,7 @@ func TestSettlementLegTakesExtendedFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	h.chain.Ingress(l)
 	h.env["BBOX_SETTLE"] = "tcp:" + l.Addr().String()
 	h.identity("alice")
@@ -604,7 +604,7 @@ func TestSweepWithAnInputSpentElsewhereFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	h.chain.Ingress(l)
 	h.identity("alice")
 	bob := h.identity("bob")
@@ -794,7 +794,7 @@ func TestSettleReportsADoubleSpentPaymentOnce(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { l.Close() })
+				t.Cleanup(func() { _ = l.Close() })
 				h.chain.Ingress(l)
 				h.env["BBOX_SETTLE"] = "tcp:" + l.Addr().String()
 			}

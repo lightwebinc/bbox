@@ -225,7 +225,7 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 		if hs := hostsOf(l, it.Txid, len(rd.Hosts)); hs != "" {
 			line += "  [" + hs + "]"
 		}
-		fmt.Fprintln(g.stdout, line)
+		_, _ = fmt.Fprintln(g.stdout, line)
 	}
 	g.say("%d envelope(s) in the %s of %s, %d of %d host(s) answering", len(l.Items), v, field(v.office), l.Answered(), len(l.Answers))
 	if *fill && len(l.Missing()) > 0 {
@@ -258,7 +258,7 @@ func (g *global) fill(ctx context.Context, rd *reader.Client, l *reader.Listing,
 			}
 			filled++
 		}
-		fmt.Fprintf(g.stdout, "host %s: filled %d of %d envelope(s) it lacked\n", host, filled, len(txids))
+		_, _ = fmt.Fprintf(g.stdout, "host %s: filled %d of %d envelope(s) it lacked\n", host, filled, len(txids))
 	}
 	if failed > 0 {
 		return incomplete("%d envelope(s) not filled; the hosts still disagree", failed)
@@ -357,31 +357,31 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 func (g *global) printMessage(m *reader.Message, hosts string) {
 	e := m.Item.Envelope()
 	out := g.stdout
-	fmt.Fprintf(out, "envelope %s\n", m.Item.Txid)
-	fmt.Fprintf(out, "office   %s\n", field(e.Office))
-	fmt.Fprintf(out, "from     %s\n", hex.EncodeToString(e.From))
-	fmt.Fprintf(out, "box      %s\n", field(e.Box))
-	fmt.Fprintf(out, "created  %s\n", boxrec.RFC3339(e.Created))
+	_, _ = fmt.Fprintf(out, "envelope %s\n", m.Item.Txid)
+	_, _ = fmt.Fprintf(out, "office   %s\n", field(e.Office))
+	_, _ = fmt.Fprintf(out, "from     %s\n", hex.EncodeToString(e.From))
+	_, _ = fmt.Fprintf(out, "box      %s\n", field(e.Box))
+	_, _ = fmt.Fprintf(out, "created  %s\n", boxrec.RFC3339(e.Created))
 	if e.Expires > 0 {
-		fmt.Fprintf(out, "expires  %s\n", boxrec.RFC3339(e.Expires))
+		_, _ = fmt.Fprintf(out, "expires  %s\n", boxrec.RFC3339(e.Expires))
 	}
 	if hosts != "" {
-		fmt.Fprintf(out, "hosts    %s\n", hosts)
+		_, _ = fmt.Fprintf(out, "hosts    %s\n", hosts)
 	}
 	if m.Err != nil {
 		label := boxrec.Reason(m.Err)
 		if errors.Is(m.Err, boxrec.ErrUndecryptable) {
-			fmt.Fprintf(out, "message  UNDECRYPTABLE (%s): the sender wrote something this key cannot read\n\n", label)
+			_, _ = fmt.Fprintf(out, "message  UNDECRYPTABLE (%s): the sender wrote something this key cannot read\n\n", label)
 			return
 		}
-		fmt.Fprintf(out, "message  REFUSED (%s): %s\n\n", label, field(m.Err.Error()))
+		_, _ = fmt.Fprintf(out, "message  REFUSED (%s): %s\n\n", label, field(m.Err.Error()))
 		return
 	}
 	switch {
 	case m.PayErr != nil:
-		fmt.Fprintf(out, "payment  REFUSED (%s): the message stands, the payment is not taken\n", boxrec.Reason(m.PayErr))
+		_, _ = fmt.Fprintf(out, "payment  REFUSED (%s): the message stands, the payment is not taken\n", boxrec.Reason(m.PayErr))
 	case m.Payment != nil:
-		fmt.Fprintf(out, "payment  %d sat in %s: acceptable until %s; take it with bbox internalize %s\n",
+		_, _ = fmt.Fprintf(out, "payment  %d sat in %s: acceptable until %s; take it with bbox internalize %s\n",
 			m.Paid(), m.Payment.TxID(), boxrec.RFC3339(e.Expires-boxrec.PaymentMargin), m.Item.Txid)
 	}
 	for _, r := range m.Plain.Refs {
@@ -389,17 +389,17 @@ func (g *global) printMessage(m *reader.Message, hosts string) {
 		if r.Key != nil {
 			enc = " encrypted"
 		}
-		fmt.Fprintf(out, "ref      %s %d bytes sha256 %s%s\n", field(r.URL), r.Length, hex.EncodeToString(r.SHA256[:]), enc)
+		_, _ = fmt.Fprintf(out, "ref      %s %d bytes sha256 %s%s\n", field(r.URL), r.Length, hex.EncodeToString(r.SHA256[:]), enc)
 	}
-	fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out)
 	if m.Plain.Body != nil {
 		body := termsafe.Text(*m.Plain.Body)
-		fmt.Fprint(out, body)
+		_, _ = fmt.Fprint(out, body)
 		if !strings.HasSuffix(body, "\n") {
-			fmt.Fprintln(out)
+			_, _ = fmt.Fprintln(out)
 		}
 	}
-	fmt.Fprintln(out)
+	_, _ = fmt.Fprintln(out)
 }
 
 // purse is the home's wallet with the pool's payer, the settlement leg and
@@ -473,7 +473,7 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 	}
 	defer h.close()
 	if r := h.st.ReceivedByTxid(pos[0]); r != nil && r.Internalized != "" {
-		fmt.Fprintf(g.stdout, "the payment of %s is internalized already: %s\n", pos[0], r.Internalized)
+		_, _ = fmt.Fprintf(g.stdout, "the payment of %s is internalized already: %s\n", pos[0], r.Internalized)
 		return nil
 	}
 	v, err := g.resolve(vf, h.e.Signer().Identity.Compressed())
@@ -543,7 +543,7 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 			if err := h.st.Save(); err != nil {
 				return err
 			}
-			fmt.Fprintf(g.stdout, "received %d sat from %s: payment %s, taken on the network's acceptance (%s); run bbox internalize %s again once it is mined to add it to the pool\n",
+			_, _ = fmt.Fprintf(g.stdout, "received %d sat from %s: payment %s, taken on the network's acceptance (%s); run bbox internalize %s again once it is mined to add it to the pool\n",
 				m.Paid(), hex.EncodeToString(e.From), rec.Accepted, v.Reason, it.Txid)
 			return g.ackInternalized(ctx, h, *noAck, rec, e.Office, it.Txid)
 		}
@@ -560,7 +560,7 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 	if err := h.st.Save(); err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "internalized %d sat from %s: payment %s, pool %d output(s), %d sat\n",
+	_, _ = fmt.Fprintf(g.stdout, "internalized %d sat from %s: payment %s, pool %d output(s), %d sat\n",
 		m.Paid(), hex.EncodeToString(e.From), rec.Internalized, h.e.Pool.Count(), h.e.Pool.Balance())
 	return g.ackInternalized(ctx, h, *noAck, rec, e.Office, it.Txid)
 }
@@ -601,7 +601,7 @@ func (g *global) ackInternalized(ctx context.Context, h *home, noAck bool, rec *
 	if err != nil {
 		return fmt.Errorf("the payment is taken; acknowledging the envelope: %w", err)
 	}
-	fmt.Fprintf(g.stdout, "acknowledged %s with receipt %s\n", txid, rc.Txid)
+	_, _ = fmt.Fprintf(g.stdout, "acknowledged %s with receipt %s\n", txid, rc.Txid)
 	g.tallies(eng)
 	return nil
 }
@@ -708,7 +708,7 @@ func (o *oncePurse) CreateAction(ctx context.Context, args wallet.CreateActionAr
 	if err != nil {
 		return nil, err
 	}
-	tx := o.Purse.Settle()
+	tx := o.Settle()
 	if tx == nil {
 		return nil, errors.New("the wallet made no payment")
 	}
@@ -806,7 +806,7 @@ func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker,
 	var ans []byte
 	status, paid, payee := 0, "", ""
 	if ferr == nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		status, paid, payee = resp.StatusCode, resp.Header.Get("x-bsv-payment-satoshis-paid"), resp.Header.Get("x-bsv-auth-identity-key")
 		ans, ferr = io.ReadAll(io.LimitReader(resp.Body, limits.MaxAnswer+1))
 		if ferr == nil && len(ans) > limits.MaxAnswer {
@@ -820,7 +820,7 @@ func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker,
 	case answered && paid != "":
 		// The host recorded it, unbroadcast, and its payee broadcasts it
 		// when it settles: the change is held until then.
-		fmt.Fprintf(g.stdout, "paid %s sat to %s in %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid), termsafe.Abbrev(payee), once.tx.TxID())
+		_, _ = fmt.Fprintf(g.stdout, "paid %s sat to %s in %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid), termsafe.Abbrev(payee), once.tx.TxID())
 	default:
 		// A payment was handed to the host and the host did not answer for
 		// it. Its coins are NOT given back to the pool: the host holds a
@@ -982,7 +982,7 @@ func cmdHistory(ctx context.Context, g *global, args []string) error {
 			}
 			seen[it.Txid], grew = true, true
 			n++
-			fmt.Fprintf(g.stdout, "%s  %s  from %s  box %s  %dB\n", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From), field(e.Box), len(e.Content))
+			_, _ = fmt.Fprintf(g.stdout, "%s  %s  from %s  box %s  %dB\n", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From), field(e.Box), len(e.Content))
 		}
 		if !*all || bad != nil || !grew || !full || last == "" {
 			break
@@ -1058,22 +1058,22 @@ func cmdTerms(ctx context.Context, g *global, args []string) error {
 	}
 	t, err := reader.FetchTerms(ctx, termsClient(g.cfg.Timeout), base)
 	if errors.Is(err, reader.ErrNoTerms) {
-		fmt.Fprintf(g.stdout, "%s serves no terms document: it charges for nothing\n", base)
+		_, _ = fmt.Fprintf(g.stdout, "%s serves no terms document: it charges for nothing\n", base)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "service %s, terms %d\n", field(t.Service), t.Terms)
+	_, _ = fmt.Fprintf(g.stdout, "service %s, terms %d\n", field(t.Service), t.Terms)
 	for _, c := range t.Classes {
 		cls := slices.IndexFunc(boxrec.Classes, func(x boxrec.Class) bool { return x.Name == c.Class })
 		switch {
 		case cls < 0:
 			continue
 		case boxrec.Classes[cls].Free:
-			fmt.Fprintf(g.stdout, "%-14s FREE CLASS WITH A PRICE (%d sat): outside the specification; never paid\n", c.Class, c.Satoshis)
+			_, _ = fmt.Fprintf(g.stdout, "%-14s FREE CLASS WITH A PRICE (%d sat): outside the specification; never paid\n", c.Class, c.Satoshis)
 		default:
-			fmt.Fprintf(g.stdout, "%-14s %d sat a question\n", c.Class, c.Satoshis)
+			_, _ = fmt.Fprintf(g.stdout, "%-14s %d sat a question\n", c.Class, c.Satoshis)
 		}
 	}
 	return nil

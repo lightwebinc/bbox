@@ -35,7 +35,7 @@ func TestReconcileReturnsACoinOnlyOnTheNodesWordThatItIsUnspent(t *testing.T) {
 			http.NotFound(rw, r)
 			return
 		}
-		fmt.Fprintf(rw, `[{"vout":0,"status":"OK"},{"vout":1,"status":"SPENT","spendingData":{"txId":"%s"}},{"vout":2,"status":"NOT_FOUND"},{"vout":3,"status":"IMMATURE"},{"vout":4,"status":"SPENT"}]`, spender)
+		_, _ = fmt.Fprintf(rw, `[{"vout":0,"status":"OK"},{"vout":1,"status":"SPENT","spendingData":{"txId":"%s"}},{"vout":2,"status":"NOT_FOUND"},{"vout":3,"status":"IMMATURE"},{"vout":4,"status":"SPENT"}]`, spender)
 	}))
 	defer node.Close()
 	coin := func(txid string, vout uint32) bwallet.Output {

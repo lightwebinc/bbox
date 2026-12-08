@@ -970,7 +970,7 @@ func (s *Service) Answer(c *Classified, paid bool) ([]string, error) {
 		})
 		out := []string{}
 		for _, e := range list {
-			if q.AfterTxid != "" && !(e.created > q.AfterCreated || (e.created == q.AfterCreated && e.txid > q.AfterTxid)) {
+			if q.AfterTxid != "" && e.created <= q.AfterCreated && (e.created != q.AfterCreated || e.txid <= q.AfterTxid) {
 				continue
 			}
 			if len(out) == q.Class.Page {
