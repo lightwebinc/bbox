@@ -106,6 +106,9 @@ Stated in [spec.md](spec.md); this table only gathers it.
 | Anyone watching the chain | a sender's funding trees and sweeps, which are mined. No envelope: a carrier is never mined | spec sections 1, 6.3 and 6.4 |
 | A host asked a priced question, and its payee | the asker, authenticated under BRC-104, and the payment transaction the asker sends; the payee settles output 0 of it. A free question is answered without authentication | spec section 7.3 |
 | The recipient | the envelope, and its plaintext: the message, any payment and any references | spec sections 4.5 and 10 |
+| Anyone who knows an owner's identity key | which mined funding trees and sweeps are that owner's, and when each mined: the outputs are locked to a key anyone derives from the identity key alone | spec sections 6.1 and 6.3 |
+| The header source, the chain view and the broadcaster (public services by default, each replaceable by one you run) | the caller's network address; the block heights whose roots it checks; the transactions it asks about and the ones it sends to be mined. No envelope | [configuration.md](configuration.md#chain-services) |
+| A name's domain | nothing: `bbox` addresses identity keys and resolves no name. A `handle` or `domain` in an envelope is a claim it carries and does not look up | spec section 4.5 |
 
 ## Where the numbers come from
 
