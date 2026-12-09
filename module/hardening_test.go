@@ -3,6 +3,7 @@ package module
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -201,8 +202,8 @@ func TestAdmissionWaitsForARestoreInFlight(t *testing.T) {
 		<-started
 		time.Sleep(20 * time.Millisecond)
 		select {
-		case <-admitted:
-			seenAtOnce = "admitted during the restore"
+		case err := <-admitted:
+			seenAtOnce = fmt.Sprintf("admitted during the restore (error %v)", err)
 		default:
 			seenAtOnce = ""
 		}
