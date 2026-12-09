@@ -5,6 +5,14 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-09
+
+### Changed
+
+- bcommon v0.50.0 (was v0.44.0). No change to what bbox accepts, sends or
+  stores: the packages bbox uses carry the same vectors and wire forms.
+- Documentation: what each party learns.
+
 ## 0.9.0 - 2026-12-08
 
 ### Changed
