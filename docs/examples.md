@@ -162,7 +162,7 @@ $ bbox -home /srv/payee payee settle /var/lib/bbox/payments.jsonl
 
 ```console
 $ docker run --rm -v bbox-home:/home/nonroot/.bbox \
-    -e BBOX_NETWORK=main ghcr.io/lightwebinc/bbox init
+    -e BBOX_NETWORK=main -e BBOX_HOST_ID=box-1 ghcr.io/lightwebinc/bbox init
 ```
 
 ## Try everything with no coin

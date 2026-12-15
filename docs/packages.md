@@ -85,7 +85,7 @@ for one) derives it from those, never from anything in the plaintext.
   `Engine.FinishSweep`, `Engine.Close`.
 - `Letter`, `Pay` (with `Pay.Abort`), `Legs`, `Options`, `Profile`,
   `Retries`, `SweepRefusedError`, `ErrSweepInFlight`.
-- The home: `LockHome`, `ErrLocked`, `LoadState`, and the types the
+- The home: `LockHome`, `LockHomeOptions`, `ErrLocked`, `LoadState`, and the types the
   engine reads and returns, `State`, `Sent`, `Receipt`, `Sweep`, and
   `Unicast` (a host set, for `Legs.Hosts` and `Legs.Direct`).
 
@@ -101,7 +101,11 @@ published; a run that stops part way publishes the same bytes at the next
   (bcommon's `bwallet.OpenIdentity` opens an identity file with another
   pool);
 - takes the lock (`LockHome`) before it opens the wallet, and holds it
-  while the engine runs: one process at a time per home;
+  while the engine runs: one process at a time per home. The lock is
+  bcommon's `homelock`: it also holds a lease naming the host, and a home
+  leased to another host is refused (`homelock.ErrLeased`) until the
+  application passes the user's word to take it (`LockHomeOptions` with
+  `homelock.Options.TakeLease`, and `HostID` in a container);
 - needs no node: `Legs.Chain` is any `nodeapi.Chain` (bcommon's
   `nodeapi.ParseChain("woc:main", ...)`, for one), `Legs.Settler` an
   arcade (`publish.ParseSettler("arcade:main", ...)`) and `Legs.Headers`

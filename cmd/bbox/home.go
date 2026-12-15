@@ -23,6 +23,7 @@ import (
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/headers"
+	"github.com/lightwebinc/bcommon/homelock"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/publish"
@@ -57,12 +58,21 @@ func (g *global) openWallet() (*bwallet.Embedded, error) {
 
 // lockHome takes the home's lock: one command that spends from the pool or
 // writes the state at a time.
+//
+// The lease names the host that uses the home: another host is refused
+// until -take-lease, since a lock does not reach across hosts on a shared
+// or synchronized tree.
 func (g *global) lockHome() (func(), error) {
-	unlock, err := send.LockHome(g.cfg.Home)
-	if errors.Is(err, send.ErrLocked) {
+	unlock, err := send.LockHomeOptions(context.Background(), g.cfg.Home, homelock.Options{TakeLease: g.takeLease, Override: "-take-lease", HostID: g.cfg.HostID})
+	switch {
+	case errors.Is(err, send.ErrLocked):
 		return nil, usage("another bbox command is using the home %s (one at a time)", g.cfg.Home)
+	case errors.Is(err, homelock.ErrLeased):
+		return nil, usage("%v", err)
+	case err != nil:
+		return nil, fmt.Errorf("lock the home %s: %w", g.cfg.Home, err)
 	}
-	return unlock, err
+	return unlock, nil
 }
 
 // home is an open, locked home: its wallet and its state.
