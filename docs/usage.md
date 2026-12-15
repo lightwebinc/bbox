@@ -118,8 +118,9 @@ spendable once it mines. `-mined-only` (`fund_mined_only = true`) refuses
 it instead.
 
 The home (mode 0700) holds the identity key (`identity.json`), the coin
-pool (`wallet.json`, basket `bbox fund`), the state (`state.json`) and a
-lock: one command that writes it at a time. The lock is taken before the
+pool (`wallet.json`, basket `bbox fund`), the state (`state.json`), a
+lock (`lock`): one command that writes it at a time, and a lease (`lease`):
+one host that uses it ([below](#one-host-at-a-time)). The lock is taken before the
 wallet is opened: the coin pool is read whole and written back whole, so a
 pool read before the lock could put back coins another command spent. The identity key is the
 recipient's address: a sender seals to it, and a host indexes by it. The
@@ -128,6 +129,39 @@ fund address is the home's funding key (`[1, "bbox message"]`, key id
 testnet address on `test` and `regtest`. A home is funded by sending coin
 from your own wallet to it and importing the payment with `fund -txid` or
 `fund -beef`.
+
+### One host at a time
+
+A home holds coin and the record of what it spent, so it is used from one
+host at a time; two hosts would each spend what the other already spent.
+The lock excludes other commands on the same host only: it does not reach
+across hosts on a shared or synchronized file tree. So every command that
+takes the lock also checks the file `lease`, which names the host that uses
+the home; the first writes it, and it stays when the command ends. A
+command on another host is refused (exit 2) with the name of the host that
+holds the lease.
+
+To move a home to another host:
+
+1. Stop every command that uses it on the old host, the payee's
+   `payee settle` included.
+2. Bring the files across (wait for the synchronized folder, or copy the
+   whole directory).
+3. Run one command that writes the home on the new host with
+   `-take-lease`, for example `bbox -take-lease init` (on an existing home
+   it changes nothing else). Later commands need no flag.
+
+A host with no lasting identity of its own, above all a container (a new
+host name each time it is made), sets `host_id` (`-host-id`,
+`BBOX_HOST_ID`) to a value that stays the same across restarts. A lease
+taken under a `host_id` is that identity's alone, so the first run with a
+new or changed `host_id` takes the lease with `-take-lease`.
+
+The lease is a record, not an arbiter: two hosts that start on a home with
+no lease in the same moment can both succeed, and on a tree that is copied
+rather than shared a host sees the other's lease only once it has been
+copied. The rules are bcommon's
+[`homelock`](https://github.com/lightwebinc/bcommon/blob/main/docs/configuration.md#home-lock-homelock).
 `fund -blocks` mines coinbase to it (coinbase: only on a regtest chain you
 run, for development and tests), and refuses a mainnet address on a test
 network and every network `main`.

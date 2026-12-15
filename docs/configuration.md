@@ -110,6 +110,7 @@ on a regtest chain you run, for development and tests).
 | `header_url` | `woc:<network>` on main and test | the header source every proof is checked against: `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, `wallet:URL`, or an overlay bridge's base URL (native `/v1/root/<height>` and `/v1/tip`) |
 | `history_host` | none | the base URL of `ls_bbox` on the host `history` asks and `terms` reads: the host's terms route (spec section 7.4). An origin, with no path: BRC-104 authenticates at the origin's `/.well-known/auth`, and the route answers `/lookup` and `/ls_bbox/terms` at its root |
 | `home` | `~/.bbox` | the identity's home |
+| `host_id` | none | this host's identity for the home's lease ([usage.md](usage.md#one-host-at-a-time)), in place of the machine identifier and host name: for a host with no lasting identity of its own, above all a container. Keep it the same across restarts (the deployment's name for the instance) and different between instances. Hashed before it is written |
 | `hosts` | none | the overlay hosts, comma separated, at most 16: every host a reader asks and compares; in mode `unicast` every host a publisher submits to; in mode `plane` the hosts other than `facade` a sweep must also reach, sent it directly when one does not answer it from the plane |
 | `mode` | `plane` | `plane` or `unicast`: how a publisher's objects reach the hosts (spec section 9) |
 | `network` | `main` | `main`, `test` or `regtest`: the fund address prefix and the header source's proof-of-work floor |
@@ -214,6 +215,7 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `-fee-rate RATE` | `fee_rate` | the miner fee rate, `SATS/BYTES` |
 | `-fee-source SRC` | `fee_source` | `static` or `arc` |
 | `-home DIR` | `home` | the identity's home |
+| `-host-id ID` | `host_id` | this host's identity for the home's lease |
 | `-hosts URLS` | `hosts` | overlay hosts, comma separated |
 | `-header-url SOURCE` | `header_url` | header source |
 | `-mode MODE` | `mode` | `plane` or `unicast` |
@@ -221,6 +223,7 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `-office OFFICE` | `office` | the office identifier |
 | `-quorum Q` | `quorum` | `all`, `majority`, `one` or N |
 | `-settle SPEC` | `settle` | the settlement leg |
+| `-take-lease` | none | move the home's lease to this host, once ([usage.md](usage.md#one-host-at-a-time)) |
 | `-timeout DUR` | `timeout` | per request |
 | `-v` | none | verbose; also accepted after the command |
 | `-version` | none | print the version and exit |
@@ -281,6 +284,12 @@ The image carries that directory, empty, owned by nonroot and mode 0700,
 so a new named volume starts with the same owner and mode. A bind mount
 keeps the host directory's owner: make it writable by uid 65532, or run
 with `--user`. The licenses are in `/usr/share/doc/bbox/`.
+
+A container made again has a new host name and no machine identity, so the
+home's lease would refuse it: set `BBOX_HOST_ID` to a value that stays the
+same for this instance (`-e BBOX_HOST_ID=box-1`), and run once with
+`-take-lease` when an existing home first gets one
+([usage.md](usage.md#one-host-at-a-time)).
 
 `ghcr.io/lightwebinc/bbox-devchain` is the local regtest chain for the
 development sandbox (port 8080, journal in `/var/lib/devchain`). Coinbase

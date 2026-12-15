@@ -5,6 +5,22 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- A home is used from one host at a time. Besides the lock, which excludes
+  other commands on the same host, every command that writes a home checks
+  a lease naming the host that uses it, and a command on another host is
+  refused until it is run once with `-take-lease`. A container sets
+  `host_id` (`-host-id`, `BBOX_HOST_ID`), a value that stays the same
+  across restarts. The Go package `send` gains `LockHomeOptions`, which
+  takes bcommon `homelock`'s options; `LockHome` now writes the lease too,
+  and `ErrLocked` is `homelock.ErrInUse`.
+
+### Changed
+
+- bcommon v0.51.0 (was v0.50.0), for its `homelock` package. Its
+  `resolve.IsPublic` also counts more reserved IPv6 prefixes as not public.
+
 ## 0.9.1 - 2026-12-09
 
 ### Changed

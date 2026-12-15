@@ -390,6 +390,11 @@ Common messages:
   the next payment spends another coin.
 - `the history is not read to its end`: `history -all` reached its
   `-budget`. Give it a larger one, or go on with the `-after` it names.
+- `another bbox command is using the home`: one command that writes a
+  home at a time; wait for the other, or give it its own home.
+- `homelock: the home ... is leased to the host ...`: the home is used from
+  another host. If nothing there uses it any more, run one command with
+  `-take-lease` to move it here ([usage.md](usage.md#one-host-at-a-time)).
 - `NOT SETTLED` from `payee settle`: the payment did not mine in time; the
   next run tries again.
 

@@ -82,6 +82,9 @@ global flags:
   -config PATH        config file (default $BBOX_HOME/config,
                       $XDG_CONFIG_HOME/bbox/config, ~/.bbox/config)
   -home DIR           the identity's home (default ~/.bbox)
+  -host-id ID         this host's identity for the home's lease, for a host
+                      with no lasting identity of its own (a container);
+                      keep it the same across restarts
   -hosts URLS         overlay hosts, comma separated: every host a reader asks,
                       and in mode unicast every host a publisher submits to
   -chain SPEC         chain view: woc:main, woc:test or asset:<node URL>
@@ -106,6 +109,8 @@ global flags:
   -settle SPEC        settlement leg: arcade:main, arcade:test, arcade:URL,
                       arc:URL, rpc:URL or tcp:HOST:PORT
                       (default arcade:<network>)
+  -take-lease         move the home's lease to this host: once, after
+                      nothing on the host that holds it uses the home
   -timeout DUR        per request (default 15s)
   -v                  verbose
   -version            print the version and exit
@@ -149,12 +154,14 @@ func helpOrUsage(err error) error {
 
 // global is the resolved configuration and the shared flags.
 type global struct {
-	cfg     config.Config
-	verbose bool
-	stdin   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
-	getenv  func(string) string
+	cfg config.Config
+	// takeLease is -take-lease: move the home's lease to this host.
+	takeLease bool
+	verbose   bool
+	stdin     io.Reader
+	stdout    io.Writer
+	stderr    io.Writer
+	getenv    func(string) string
 }
 
 // say writes a note to standard error. A note may quote what a host, a
@@ -208,12 +215,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		feeSource  = fs.String("fee-source", "", "")
 		settle     = fs.String("settle", "", "")
 		home       = fs.String("home", "", "")
+		hostID     = fs.String("host-id", "", "")
 		hosts      = fs.String("hosts", "", "")
 		headerURL  = fs.String("header-url", "", "")
 		mode       = fs.String("mode", "", "")
 		network    = fs.String("network", "", "")
 		office     = fs.String("office", "", "")
 		quorum     = fs.String("quorum", "", "")
+		takeLease  = fs.Bool("take-lease", false, "")
 		timeout    = fs.String("timeout", "", "")
 		verbose    = fs.Bool("v", false, "")
 		showVer    = fs.Bool("version", false, "")
@@ -254,7 +263,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	over := map[string]string{}
 	for k, v := range map[string]string{"chain": *chain, "fee_floor": *feeFloor, "fee_max_rate": *feeMaxRate,
-		"fee_rate": *feeRate, "fee_source": *feeSource, "settle": *settle, "home": *home, "hosts": *hosts, "header_url": *headerURL, "mode": *mode, "network": *network, "office": *office, "quorum": *quorum, "timeout": *timeout} {
+		"fee_rate": *feeRate, "fee_source": *feeSource, "settle": *settle, "home": *home, "host_id": *hostID, "hosts": *hosts, "header_url": *headerURL, "mode": *mode, "network": *network, "office": *office, "quorum": *quorum, "timeout": *timeout} {
 		if v != "" {
 			over[k] = v
 		}
@@ -267,7 +276,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stderr, "bbox:", err)
 		return exitUsage
 	}
-	g := &global{cfg: cfg, verbose: *verbose, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	g := &global{cfg: cfg, takeLease: *takeLease, verbose: *verbose, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	err = cmd(ctx, g, rest[1:])
 	var ee *exitError
 	switch {

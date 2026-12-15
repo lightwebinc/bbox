@@ -17,6 +17,7 @@ import (
 	"github.com/lightwebinc/bbox/internal/state"
 	"github.com/lightwebinc/bbox/internal/testchain"
 	"github.com/lightwebinc/bbox/send"
+	"github.com/lightwebinc/bcommon/homelock"
 )
 
 // isSweep reports a sweep: a funding-shaped tombstone and at most a change
@@ -528,7 +529,7 @@ func TestTheLockComesBeforeTheWallet(t *testing.T) {
 	h.startPaid(t, "payee", 7)
 	gone := h.send("alice", bob, "one")
 	home := filepath.Join(h.dir, "alice")
-	unlock, err := state.Lock(filepath.Join(home, "lock"))
+	unlock, err := homelock.Lock(context.Background(), home, homelock.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,4 +627,32 @@ func TestANoteIsFilteredAndWhole(t *testing.T) {
 	if got := plain("spent by \x1b[2J\x1b]0;owned\x07evil\nnext"); strings.ContainsAny(got, "\x1b\x07") || !strings.HasSuffix(got, "\nnext") {
 		t.Fatalf("%q", got)
 	}
+}
+
+// TestHomeLease: a home leased to another host is refused, naming that host
+// and -take-lease; -take-lease moves the lease here; a lease taken under
+// -host-id is that identity's alone.
+func TestHomeLease(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.must("alice", "", "init")
+	home := filepath.Join(h.dir, "alice")
+	other := `{"v":1,"host":"other.example","since":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, homelock.LeaseFile), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.want(h.run("alice", "", "init"), exitUsage, `leased to the host "other.example"`)
+	h.want(h.run("alice", "", "init"), exitUsage, "-take-lease")
+	h.must("alice", "", "-take-lease", "init")
+	if l, err := homelock.ReadLease(home); err != nil || l.Host == "other.example" {
+		t.Fatalf("lease after -take-lease: %+v %v", l, err)
+	}
+	h.must("alice", "", "init")
+
+	h.must("alice", "", "-take-lease", "-host-id", "instance-a", "init")
+	h.must("alice", "", "-host-id", "instance-a", "init")
+	h.want(h.run("alice", "", "init"), exitUsage, "-take-lease")
+	h.want(h.run("alice", "", "-host-id", "instance-b", "init"), exitUsage, "-take-lease")
+	h.env["BBOX_HOST_ID"] = "instance-a"
+	h.must("alice", "", "init")
 }
