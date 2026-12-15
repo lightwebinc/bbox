@@ -272,6 +272,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stderr, "bbox:", err)
 		return exitUsage
 	}
+	if *hostID != "" {
+		cfg.HostIDFile = ""
+	}
+	if err := cfg.HostIDInHome(); err != nil {
+		_, _ = fmt.Fprintln(stderr, "bbox:", err)
+		return exitUsage
+	}
 	if err := checkNetwork(cfg); err != nil {
 		_, _ = fmt.Fprintln(stderr, "bbox:", err)
 		return exitUsage

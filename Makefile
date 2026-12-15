@@ -157,11 +157,12 @@ docker-build-host:
 
 # The command's image with no network at all: the stamped version, help, a
 # first run in a fresh named volume mounted where the documentation says,
-# and a read with no hosts refused before any request.
+# and a read with no hosts refused before any request. Every run is a new
+# container, so each names the same host id for the home's lease.
 docker-smoke: docker-build
 	@set -eu; img=$(IMAGE):$(VERSION); id=bbox-smoke-$$$$; \
 	docker volume create $$id-home >/dev/null; trap 'docker volume rm -f $$id-home >/dev/null' EXIT; \
-	run() { docker run --rm --network none -v $$id-home:/home/nonroot/.bbox $$img "$$@"; }; \
+	run() { docker run --rm --network none -e BBOX_HOST_ID=smoke -v $$id-home:/home/nonroot/.bbox $$img "$$@"; }; \
 	echo "== -version"; out=$$(run -version); echo "$$out"; \
 	[ "$$out" = "bbox $(VERSION)" ] || { echo "docker-smoke: want bbox $(VERSION)"; exit 1; }; \
 	echo "== help"; run help | head -1; \

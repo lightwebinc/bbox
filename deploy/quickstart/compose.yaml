@@ -85,12 +85,14 @@ services:
   # The command, run with `docker compose run --rm -T bbox <command>`. Its
   # homes (identities, coin pools, state) are in the named volume `home`,
   # one directory each, named by BBOX_HOME. It reads host-a's state
-  # directory, for the payee's settle.
+  # directory, for the payee's settle. Each run is a new container with a
+  # new host name, so it names a fixed host id for the homes' lease.
   bbox:
     image: ${BBOX_IMAGE:-ghcr.io/lightwebinc/bbox:latest}
     profiles: [cli]
     environment:
       BBOX_NETWORK: regtest
+      BBOX_HOST_ID: quickstart-cli
       BBOX_MODE: unicast
       BBOX_HOSTS: http://host-a:8080,http://host-b:8080
       BBOX_HISTORY_HOST: http://host-a:8090

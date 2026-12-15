@@ -12,7 +12,9 @@ until 1.0, a minor release may change the configuration.
   a lease naming the host that uses it, and a command on another host is
   refused until it is run once with `-take-lease`. A container sets
   `host_id` (`-host-id`, `BBOX_HOST_ID`), a value that stays the same
-  across restarts. The Go package `send` gains `LockHomeOptions`, which
+  across restarts, from the environment or a flag: a `host_id` read from a
+  config file inside the home is refused, since that file moves with the
+  home. The quickstart and the image smoke test name one. The Go package `send` gains `LockHomeOptions`, which
   takes bcommon `homelock`'s options; `LockHome` now writes the lease too,
   and `ErrLocked` is `homelock.ErrInUse`.
 

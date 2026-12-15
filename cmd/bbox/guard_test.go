@@ -656,3 +656,33 @@ func TestHomeLease(t *testing.T) {
 	h.env["BBOX_HOST_ID"] = "instance-a"
 	h.must("alice", "", "init")
 }
+
+// TestHostIDInTheHomesConfigIsRefused: a host_id read from the config file
+// inside the home moves with the home, so it is refused, naming the
+// variable and the flag that set it instead. The variable, the flag and a
+// config file outside the home are taken.
+func TestHostIDInTheHomesConfigIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.must("alice", "", "init")
+	home := filepath.Join(h.dir, "alice")
+	if err := os.WriteFile(filepath.Join(home, "config"), []byte("host_id = instance-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := h.run("alice", "", "init")
+	h.want(r, exitUsage, "inside the home")
+	for _, s := range []string{"BBOX_HOST_ID", "-host-id"} {
+		if !strings.Contains(r.stderr, s) {
+			t.Errorf("the refusal does not name %s:\n%s", s, r.stderr)
+		}
+	}
+	h.must("alice", "", "-take-lease", "-host-id", "instance-a", "init")
+	h.env["BBOX_HOST_ID"] = "instance-a"
+	h.must("alice", "", "init")
+	delete(h.env, "BBOX_HOST_ID")
+	outside := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(outside, []byte("host_id = instance-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.must("alice", "", "-config", outside, "init")
+}

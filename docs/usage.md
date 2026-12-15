@@ -157,7 +157,8 @@ host name each time it is made), sets `host_id` (`-host-id`,
 the environment or in a config file kept outside the home, never in the
 home's own config file (`$BBOX_HOME/config`, `~/.bbox/config`): that file
 moves with the home, so two hosts would read as one and the lease would
-refuse neither. A lease
+refuse neither; a `host_id` read from a config file inside the home is
+refused (exit 2). A lease
 taken under a `host_id` is that identity's alone, so the first run with a
 new or changed `host_id` takes the lease with `-take-lease`.
 
