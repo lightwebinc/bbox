@@ -147,13 +147,17 @@ To move a home to another host:
    `payee settle` included.
 2. Bring the files across (wait for the synchronized folder, or copy the
    whole directory).
-3. Run one command that writes the home on the new host with
-   `-take-lease`, for example `bbox -take-lease init` (on an existing home
-   it changes nothing else). Later commands need no flag.
+3. Run the next command that takes the lock on the new host once with
+   `-take-lease`, for example `bbox -take-lease fund -txid TXID` or
+   `bbox -take-lease send RECIPIENT -m TEXT`. Later commands need no flag.
 
 A host with no lasting identity of its own, above all a container (a new
 host name each time it is made), sets `host_id` (`-host-id`,
-`BBOX_HOST_ID`) to a value that stays the same across restarts. A lease
+`BBOX_HOST_ID`) to a value that stays the same across restarts. Set it in
+the environment or in a config file kept outside the home, never in the
+home's own config file (`$BBOX_HOME/config`, `~/.bbox/config`): that file
+moves with the home, so two hosts would read as one and the lease would
+refuse neither. A lease
 taken under a `host_id` is that identity's alone, so the first run with a
 new or changed `host_id` takes the lease with `-take-lease`.
 
