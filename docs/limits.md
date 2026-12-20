@@ -106,9 +106,11 @@ Stated in [spec.md](spec.md); this table only gathers it.
 | Anyone watching the chain | a sender's funding trees and sweeps, which are mined. No envelope: a carrier is never mined | spec sections 1, 6.3 and 6.4 |
 | A host asked a priced question, and its payee | the asker, authenticated under BRC-104, and the payment transaction the asker sends; the payee settles output 0 of it. A free question is answered without authentication | spec section 7.3 |
 | The recipient | the envelope, and its plaintext: the message, any payment and any references | spec sections 4.5 and 10 |
-| Anyone who knows an owner's identity key | which mined funding trees and sweeps are that owner's, and when each mined: the outputs are locked to a key anyone derives from the identity key alone | spec sections 6.1 and 6.3 |
+| Anyone who knows an owner's key | which mined funding trees and sweeps are that key's, and when each mined: the outputs are locked to a key anyone derives from it alone | spec sections 6.1 and 6.3 |
+| Two recipients of one sender, or two senders to one office | nothing that ties the sender's envelopes to each other, or an office's key to its owner's identity: a sender writes to each recipient from a key of its own and an office receives under a key of its own (spec section 6.5), none of them derivable from another or from the identity key. `send -identity` (or `send_from = identity`) gives that up for the envelopes sent so | spec section 6.5 |
+| Anyone watching the chain | that two keys' funding trees and sweeps are paid from one pool: their fee inputs and change come from the home's one coin pool, so the transactions can be tied by their inputs, though not by their keys. A home that must keep two relationships apart on the chain uses two homes | spec section 6.5 |
 | The header source, the chain view and the broadcaster (public services by default, each replaceable by one you run) | the caller's network address; the block heights whose roots it checks; the transactions it asks about and the ones it sends to be mined. No envelope | [configuration.md](configuration.md#chain-services) |
-| A name's domain | nothing: `bbox` addresses identity keys and resolves no name. A `handle` or `domain` in an envelope is a claim it carries and does not look up | spec section 4.2 |
+| A name's domain | nothing: `bbox` addresses keys and resolves no name. A `handle` or `domain` in an envelope is a claim it carries and does not look up | spec section 4.2 |
 
 ## Where the numbers come from
 

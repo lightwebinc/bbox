@@ -325,7 +325,7 @@ func TestLimitsAndUsage(t *testing.T) {
 	}
 	h.want(h.run("alice", "", append([]string{"send", bob, "-m", "x"}, refs...)...), exitUsage, "over the limit of 32")
 	h.want(h.run("alice", "", "send", bob, "-m", "x", "-tree-count", "1001"), exitUsage, "-tree-count 1001 is over the limit of 1000")
-	h.want(h.run("alice", "", "send", "02"+strings.Repeat("ff", 32), "-m", "x"), exitUsage, "is not an identity key")
+	h.want(h.run("alice", "", "send", "02"+strings.Repeat("ff", 32), "-m", "x"), exitUsage, "is not a key (66 lowercase hex characters) or OFFICE/KEY")
 	h.want(h.run("alice", "", "send", bob, "Inbox", "-m", "x"), exitUsage, "box name grammar")
 	h.want(h.run("alice", "", "send", bob, "-m", "x", "-pay", "10", "-expires", "1h"), exitUsage, "at least 2h")
 	h.want(h.run("alice", "", "send", bob), exitUsage, "nothing to send")

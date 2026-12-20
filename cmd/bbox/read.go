@@ -199,37 +199,66 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 	} else if len(pos) > 0 {
 		return usage("list takes no arguments")
 	}
-	var me []byte
+	// The keys of this home, read from its state, not derived: list needs
+	// neither the lock nor the wallet's HMAC.
+	var mine []string
 	if e, err := g.openWallet(); err == nil {
-		me = e.Signer().Identity.Compressed()
+		mine = []string{e.Signer().IdentityHex()}
+		if st, err := send.LoadState(g.cfg.Home, e.Signer().IdentityHex()); err == nil {
+			off := *vf.office
+			if off == "" {
+				off = g.cfg.Office
+			}
+			mine = readKeys(st, off, "")
+		}
 	}
-	v, err := g.resolve(vf, me)
-	if err != nil {
-		return err
+	if *vf.to != "" || len(mine) == 0 {
+		mine = []string{""}
 	}
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
-	l, problem := g.listing(ctx, rd, v)
-	if l == nil {
-		return problem
-	}
-	for _, it := range l.Items {
-		e := it.Envelope()
-		line := fmt.Sprintf("%s  %s  from %s  box %s  %dB", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From),
-			field(e.Box), len(e.Content))
-		if e.Expires > 0 {
-			line += "  expires " + boxrec.RFC3339(e.Expires)
+	var problem error
+	for _, key := range mine {
+		var me []byte
+		if key != "" {
+			me, _ = hex.DecodeString(key)
 		}
-		if hs := hostsOf(l, it.Txid, len(rd.Hosts)); hs != "" {
-			line += "  [" + hs + "]"
+		v, err := g.resolve(vf, me)
+		if err != nil {
+			return err
 		}
-		_, _ = fmt.Fprintln(g.stdout, line)
-	}
-	g.say("%d envelope(s) in the %s of %s, %d of %d host(s) answering", len(l.Items), v, field(v.office), l.Answered(), len(l.Answers))
-	if *fill && len(l.Missing()) > 0 {
-		return g.fill(ctx, rd, l, v, problem)
+		l, p := g.listing(ctx, rd, v)
+		if l == nil {
+			return p
+		}
+		for _, it := range l.Items {
+			e := it.Envelope()
+			line := fmt.Sprintf("%s  %s  from %s  box %s  %dB", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From),
+				field(e.Box), len(e.Content))
+			if len(mine) > 1 {
+				line += "  to " + hex.EncodeToString(e.To)
+			}
+			if e.Expires > 0 {
+				line += "  expires " + boxrec.RFC3339(e.Expires)
+			}
+			if hs := hostsOf(l, it.Txid, len(rd.Hosts)); hs != "" {
+				line += "  [" + hs + "]"
+			}
+			_, _ = fmt.Fprintln(g.stdout, line)
+		}
+		to := ""
+		if len(mine) > 1 {
+			to = " to " + hex.EncodeToString(v.to)
+		}
+		g.say("%d envelope(s) in the %s of %s%s, %d of %d host(s) answering", len(l.Items), v, field(v.office), to, l.Answered(), len(l.Answers))
+		if *fill && len(l.Missing()) > 0 {
+			p = g.fill(ctx, rd, l, v, p)
+		}
+		if problem == nil {
+			problem = p
+		}
 	}
 	return problem
 }
@@ -299,51 +328,69 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
-	me := h.e.Signer().Identity.Compressed()
-	if *vf.to != "" {
-		return usage("read decrypts with this home's key; -to is for list")
+	off := *vf.office
+	if off == "" {
+		off = g.cfg.Office
 	}
-	v, err := g.resolve(vf, me)
-	if err != nil {
-		return err
-	}
+	keys := readKeys(h.root, off, *vf.to)
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
-	l, problem := g.listing(ctx, rd, v)
-	if l == nil {
-		return problem
-	}
-	items := l.Items
-	if len(pos) > 0 {
-		items = nil
-		for _, id := range pos {
-			it := l.Find(id)
-			if it == nil && l.Refused(id) {
-				return incomplete("%s: the hosts answered it, each answer named above, and none verifies against the header source %s: nothing is shown, and it is not absent. Ask other hosts, or check the header source (bbox doctor)", id, g.cfg.Headers())
+	var problem, bad error
+	seen := map[string]bool{}
+	for _, key := range keys {
+		p, err := g.holding(ctx, h, key)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return usage("read decrypts with a key this home holds, and -to names none (bbox keys lists them); -to another key is for list")
+		}
+		h.act(p)
+		v, err := g.resolve(vf, p.signer.Identity.Compressed())
+		if err != nil {
+			return err
+		}
+		l, lp := g.listing(ctx, rd, v)
+		if l == nil {
+			return lp
+		}
+		if problem == nil {
+			problem = lp
+		}
+		items := l.Items
+		if len(pos) > 0 {
+			items = nil
+			for _, id := range pos {
+				if it := l.Find(id); it != nil {
+					items = append(items, it)
+					seen[id] = true
+				} else if l.Refused(id) {
+					return incomplete("%s: the hosts answered it, each answer named above, and none verifies against the header source %s: nothing is shown, and it is not absent. Ask other hosts, or check the header source (bbox doctor)", id, g.cfg.Headers())
+				}
 			}
-			if it == nil {
-				return incomplete("no host answers %s in the %s: an envelope that is acknowledged, expired, retracted or never sent is not answered by a free question (bbox history asks for what a host keeps)", id, v)
+		}
+		for _, it := range items {
+			m := reader.Open(ctx, p.signer.Interface, g.cfg.Originator, it, rd.Headers, time.Now())
+			g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
+			if m.Err != nil {
+				bad = refused("a message was refused by the recipient's checks")
 			}
-			items = append(items, it)
+			e := it.Envelope()
+			rec := state.Received{Txid: it.Txid, Office: e.Office, From: hex.EncodeToString(e.From), Box: e.Box, Created: e.Created, Expires: e.Expires}
+			if m.Payment != nil {
+				rec.Paid, rec.Beef = m.Paid(), hex.EncodeToString(it.Beef)
+			}
+			p.st.Remember(rec)
 		}
 	}
-	var bad error
-	for _, it := range items {
-		m := reader.Open(ctx, h.e, g.cfg.Originator, it, rd.Headers, time.Now())
-		g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
-		if m.Err != nil {
-			bad = refused("a message was refused by the recipient's checks")
+	for _, id := range pos {
+		if !seen[id] {
+			return incomplete("no host answers %s to a key of this home: an envelope that is acknowledged, expired, retracted or never sent is not answered by a free question (bbox history asks for what a host keeps)", id)
 		}
-		e := it.Envelope()
-		rec := state.Received{Txid: it.Txid, Office: e.Office, From: hex.EncodeToString(e.From), Box: e.Box, Created: e.Created, Expires: e.Expires}
-		if m.Payment != nil {
-			rec.Paid, rec.Beef = m.Paid(), hex.EncodeToString(it.Beef)
-		}
-		h.st.Remember(rec)
 	}
-	if err := h.st.Save(); err != nil {
+	if err := h.root.Save(); err != nil {
 		return err
 	}
 	if bad != nil {
@@ -423,15 +470,15 @@ func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracke
 		return nil, fmt.Errorf("chain tip: %w", err)
 	}
 	send.CollectChange(ctx, h.e.Pool, chain)
-	if h.st.KeepPayments(h.e.Pool.UnprovenTxids()) {
-		if err := h.st.Save(); err != nil {
+	if h.root.KeepPayments(h.e.Pool.UnprovenTxids()) {
+		if err := h.root.Save(); err != nil {
 			return nil, err
 		}
 	}
 	s := h.e.Signer()
 	newPayer := func() *producer.Payer {
 		return &producer.Payer{Pool: h.e.Pool, Tip: tip, Keys: map[string]*bwallet.Signer{s.IdentityHex(): s},
-			Settler: settler, Chain: chain, Fees: fees, Poll: poll, Note: g.say}
+			KeyFor: g.keyFor(ctx, h), Settler: settler, Chain: chain, Fees: fees, Poll: poll, Note: g.say}
 	}
 	return &purse.Purse{Embedded: h.e, NewPayer: newPayer, Fees: fees, MaxPay: maxPay,
 		Settler: settler, Chain: chain, Headers: hc, Wait: 10 * time.Minute, Poll: poll}, nil
@@ -472,11 +519,38 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
+	// The envelope was read as one of the home's keys, and its payment is
+	// to that key.
+	p0 := h.self()
+	if *vf.to != "" && *vf.to != h.root.Identity {
+		if p0, err = g.holding(ctx, h, *vf.to); err != nil {
+			return err
+		} else if p0 == nil {
+			return usage("internalize takes a payment to a key this home holds, and -to names none (bbox keys lists them)")
+		}
+	}
+	for _, st := range h.root.All()[1:] {
+		if st.ReceivedByTxid(pos[0]) != nil {
+			if p0, err = g.derive(ctx, h, st.Label); err != nil {
+				return err
+			}
+		}
+	}
+	if p0.label != "" {
+		// The pool takes a payment through bcommon's purse, which holds
+		// the identity it derives the payment's key for and authenticates
+		// as: today only the home's own (an embedded wallet opened from
+		// its home). A context key's payment waits for an embedded wallet
+		// over a key held in memory.
+		return usage("the envelope is to %s: a payment to a context key cannot be taken into the pool yet (bbox reads it; internalize needs bcommon's embedded wallet over a key in memory). Ask the sender to pay your identity key %s", p0.what(), h.root.Identity)
+	}
+	me := p0.signer.Identity.Compressed()
+	h.act(p0)
 	if r := h.st.ReceivedByTxid(pos[0]); r != nil && r.Internalized != "" {
 		_, _ = fmt.Fprintf(g.stdout, "the payment of %s is internalized already: %s\n", pos[0], r.Internalized)
 		return nil
 	}
-	v, err := g.resolve(vf, h.e.Signer().Identity.Compressed())
+	v, err := g.resolve(vf, me)
 	if err != nil {
 		return err
 	}
@@ -661,8 +735,8 @@ func recordPayment(h *home, tx *transaction.Transaction) error {
 	if err != nil {
 		return err
 	}
-	h.st.Payments = append(h.st.Payments, state.Payment{Txid: tx.TxID().String(), Beef: hex.EncodeToString(beef)})
-	return h.st.Save()
+	h.root.Payments = append(h.root.Payments, state.Payment{Txid: tx.TxID().String(), Beef: hex.EncodeToString(beef)})
+	return h.root.Save()
 }
 
 // broadcastPayment hands a payment this home made, and a host did not

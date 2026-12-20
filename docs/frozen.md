@@ -29,6 +29,7 @@ that registry.
 | Lookup service | `ls_bbox` | one per host, all offices; every question names its office | signed |
 | Host route | `<base>/ls_bbox/terms` | the host terms document (spec section 7.4); `<base>` is an origin, with no path | signed |
 | Basket | `bbox fund` | the wallet basket; never on a public host, registered so no two applications share one in a wallet | signed |
+| Context labels | `bbox/office/<office>`, `bbox/from/<recipient key hex>` | the keys of an office and of a relationship, made by the wallet under bcommon `contextkey` (spec section 6.5); a key's label is never on a host, its key is | frozen by the first envelope under one |
 
 Tag type bytes `0x01`, `0x03` to `0x64`, `0x66` to `0x71` and `0x73` to
 `0xff` under `bb`, and record letters other than `e` and `r`, are unassigned

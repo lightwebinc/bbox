@@ -75,10 +75,16 @@ func (g *global) lockHome() (func(), error) {
 	return unlock, nil
 }
 
-// home is an open, locked home: its wallet and its state.
+// home is an open, locked home: its wallet and its state. root is the
+// home's own state, which holds every context key's; me is the key the
+// command acts under (the identity unless it picked a context key) and st
+// its state.
 type home struct {
 	e     *bwallet.Embedded
+	root  *state.State
 	st    *state.State
+	me    *persona
+	keys  map[string]*persona
 	close func()
 }
 
@@ -114,7 +120,9 @@ func (g *global) openHome() (*home, error) {
 		unlock()
 		return nil, err
 	}
-	return &home{e: e, st: st, close: unlock}, nil
+	h := &home{e: e, root: st, close: unlock}
+	h.act(h.self())
+	return h, nil
 }
 
 // node is the configured node, for what only a node does (coinbase on a
@@ -304,6 +312,39 @@ func (g *global) engine(ctx context.Context, h *home, treeCount int) (*send.Engi
 // the publisher is returned all the same. drop runs so: an envelope that
 // cannot reach a host must not keep a retraction from the chain.
 func (g *global) engineFor(ctx context.Context, h *home, treeCount int, lenient bool) (*send.Engine, error) {
+	g.finishOthers(ctx, h)
+	return g.openEngine(ctx, h, h.me, treeCount, lenient)
+}
+
+// finishOthers finishes what a previous run left under the home's other
+// keys (an object not confirmed published, a sweep in flight, a tree
+// signed and not adopted) before the command's own key runs: each is
+// published by its own key's publisher. What cannot be finished now is
+// noted and left for the next command.
+func (g *global) finishOthers(ctx context.Context, h *home) {
+	for _, st := range h.root.All() {
+		if st == h.st || (len(st.Outbox) == 0 && st.InFlight() == nil && len(st.PendingTrees) == 0) {
+			continue
+		}
+		p := h.self()
+		if st != h.root {
+			var err error
+			if p, err = g.derive(ctx, h, st.Label); err != nil {
+				g.say("work left under %s is not finished: %v", st.Label, err)
+				continue
+			}
+		}
+		eng, err := g.openEngine(ctx, h, p, g.cfg.TreeCount, true)
+		if err != nil {
+			g.say("work left under %s is not finished: %v", p.what(), err)
+			continue
+		}
+		_ = eng.Close(context.WithoutCancel(ctx))
+	}
+}
+
+// openEngine opens a publisher under p.
+func (g *global) openEngine(ctx context.Context, h *home, p *persona, treeCount int, lenient bool) (*send.Engine, error) {
 	legs, err := g.legs()
 	if err != nil {
 		return nil, err
@@ -324,8 +365,8 @@ func (g *global) engineFor(ctx context.Context, h *home, treeCount int, lenient 
 	if uint32(treeCount) <= o.Ahead { //nolint:gosec // bounded by the limits
 		o.Ahead = uint32(treeCount / 2) //nolint:gosec // bounded by the limits
 	}
-	s := h.e.Signer()
-	eng, err := send.New(h.st, s, h.e.Pool, legs, o)
+	o.Funder, o.KeyFor = h.e.Signer(), g.keyFor(ctx, h)
+	eng, err := send.New(p.st, p.signer, h.e.Pool, legs, o)
 	if err != nil {
 		return nil, err
 	}
@@ -668,10 +709,16 @@ office identifier <name>_<suffix>, its topic, and the line a host's
 BBOX_OFFICES takes to carry it. <name> is 1 to 31 lowercase letters and
 single underscores, starting and ending with a letter. The suffix is not a
 secret and not an access control: it keeps unrelated offices off each
-other's topic. When a home exists, the office is recorded in it, and list
-prints the offices recorded.`
+other's topic.
 
-func cmdOffice(_ context.Context, g *global, args []string) error {
+When a home exists, the office is recorded in it with a key of its own,
+made by the wallet (bbox/office/<office>): the key others write to at this
+office, and the key this home reads and acknowledges as there. new prints
+the key, the OFFICE/KEY a sender gives bbox send, and the bfinger link line
+that shows the office under a bfinger name. list prints each office
+recorded and its key.`
+
+func cmdOffice(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("office", officeHelp)
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -687,22 +734,32 @@ func cmdOffice(_ context.Context, g *global, args []string) error {
 			return err
 		}
 		topic, _ := boxrec.Topic(office)
+		var key string
 		if _, serr := os.Stat(filepath.Join(g.cfg.Home, "identity.json")); serr == nil {
-			e, unlock, err := g.lockedWallet()
+			h, err := g.openHome()
 			if err != nil {
 				return err
 			}
-			defer unlock()
-			st, err := send.LoadState(g.cfg.Home, e.Signer().IdentityHex())
+			defer h.close()
+			label, err := officeLabel(office)
 			if err != nil {
 				return err
 			}
-			st.AddOffice(office)
-			if err := st.Save(); err != nil {
+			p, err := g.derive(ctx, h, label)
+			if err != nil {
 				return err
 			}
+			h.root.AddOffice(office)
+			if err := h.root.Save(); err != nil {
+				return err
+			}
+			key = p.signer.IdentityHex()
+			g.index(ctx, h, office, p)
 		}
 		_, _ = fmt.Fprintf(g.stdout, "office %s\ntopic  %s\nhost   BBOX_OFFICES=%s\n", office, topic, office)
+		if key != "" {
+			_, _ = fmt.Fprintf(g.stdout, "key    %s\nsend   %s/%s\nlink   bfinger link add contact bbox:%s/%s\n", key, office, key, office, key)
+		}
 		return nil
 	case len(pos) == 1 && pos[0] == "list":
 		e, err := g.openWallet()
@@ -714,11 +771,50 @@ func cmdOffice(_ context.Context, g *global, args []string) error {
 			return err
 		}
 		for _, o := range st.Offices {
-			_, _ = fmt.Fprintln(g.stdout, o)
+			line := o
+			if label, err := officeLabel(o); err == nil {
+				if k := st.ByLabel(label); k != nil {
+					line += "  " + k.Identity
+				}
+			}
+			_, _ = fmt.Fprintln(g.stdout, line)
 		}
 		return nil
 	}
 	return usage("office new <name> | office list")
+}
+
+const keysHelp = `usage: bbox keys
+
+Print the keys this home acts under: its identity, each office's key and
+each key it keeps for one recipient, with the label the wallet makes each
+from. Only the labels and the public keys are in the home; the wallet
+makes each key again from its label.`
+
+func cmdKeys(_ context.Context, g *global, args []string) error {
+	fs := g.flagSet("keys", keysHelp)
+	if pos, err := parse(fs, args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usage("keys takes no arguments")
+	}
+	e, err := g.openWallet()
+	if err != nil {
+		return err
+	}
+	st, err := send.LoadState(g.cfg.Home, e.Signer().IdentityHex())
+	if err != nil {
+		return err
+	}
+	for _, k := range st.All() {
+		if k.Label == "" {
+			_, _ = fmt.Fprintf(g.stdout, "identity  %s\n", k.Identity)
+			continue
+		}
+		kind, unit := labelKind(k.Label)
+		_, _ = fmt.Fprintf(g.stdout, "%-9s %s  %s\n", kind, k.Identity, unit)
+	}
+	return nil
 }
 
 const doctorHelp = `usage: bbox doctor
@@ -811,6 +907,16 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 				if sw.Failed != "" {
 					_, _ = fmt.Fprintf(out, "sweep       %s FAILED: %s; it retracts nothing (drop again to sweep its outputs)\n", sw.Txid, termsafe.Text(sw.Failed))
 				}
+			}
+			for _, k := range st.All()[1:] {
+				line := fmt.Sprintf("key         %s %s: %d envelope(s), %d receipt(s), %d sweep(s)", k.Label, k.Identity, len(k.Sent), len(k.Receipts), len(k.Sweeps))
+				if n := len(k.Outbox) + len(k.UnsettledTrees()); n > 0 {
+					line += fmt.Sprintf("; %d object(s) or tree(s) not finished, which the next send, ack or drop finishes", n)
+				}
+				if k.InFlight() != nil {
+					line += "; a sweep in flight"
+				}
+				_, _ = fmt.Fprintln(out, line)
 			}
 		}
 	}

@@ -117,7 +117,10 @@ func newHarness(t *testing.T) *harness {
 		"BBOX_FACADE":     h.planeS.URL,
 		"BBOX_HOSTS":      h.aS.URL + "," + h.bS.URL,
 		"BBOX_HEADER_URL": h.chainS.URL,
-		"LANG":            "C.UTF-8",
+		// The flows written before context keys send from the identity;
+		// keys_test.go runs the default, a key per recipient.
+		"BBOX_SEND_FROM": "identity",
+		"LANG":           "C.UTF-8",
 	}
 	return h
 }

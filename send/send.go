@@ -84,6 +84,17 @@ type Options struct {
 	// a carrier by lookup for it to count as published; zero is all of
 	// them. A sweep always needs every host.
 	PlaneNeed int
+	// Funder is the home's own identity, the key the pool's coins are
+	// locked to: it pays every fee input and takes every change output
+	// back into the pool. A publisher under a context key (an office's,
+	// or a relationship's) signs its records, trees and sweeps with that
+	// key and pays from the home's pool through Funder. Nil is the
+	// publisher's own signer: the home's identity publishing.
+	Funder *bwallet.Signer
+	// KeyFor gives the signer of an identity the home holds, for a pool
+	// coin locked to a key derived from one (a payment a context key
+	// received). Nil knows only Funder and the signer.
+	KeyFor func(identity string) (*bwallet.Signer, error)
 }
 
 // Legs are the endpoints a publisher talks to. Objects go to exactly one of
@@ -154,22 +165,40 @@ func New(st *state.State, signer *bwallet.Signer, pool *bwallet.Pool, legs Legs,
 		return carrier.FundingLock(ctx, signer, signer.Originator, Params)
 	}
 	e.trees = &producer.Trees{Payer: e.payer, State: treeState{e}, Identity: signer.IdentityHex(),
-		Count: o.TreeCount, Sats: o.TreeSats, Funder: "pool", Lock: lock, Change: signer.FundScript,
+		Count: o.TreeCount, Sats: o.TreeSats, Funder: "pool", Lock: lock, Change: e.funder().FundScript,
 		Facade: unicast.Kept(), Topic: "tm_bbox_kept", Ahead: o.Ahead, Prepare: e.prepareTree}
 	return e, nil
 }
 
 // NewPayer is a Payer over the engine's pool and legs.
 func (e *Engine) NewPayer() *producer.Payer {
+	f := e.funder()
+	keys := map[string]*bwallet.Signer{f.IdentityHex(): f, e.Signer.IdentityHex(): e.Signer}
 	p := &producer.Payer{
-		Pool: e.Pool, Keys: map[string]*bwallet.Signer{e.Signer.IdentityHex(): e.Signer},
+		Pool: e.Pool, Keys: keys,
 		Kept: e.kept, Settler: e.Legs.Settler, Chain: e.Legs.Chain, Fees: e.Opts.Fees,
 		Timeout: e.Opts.Wait, Poll: e.Opts.Poll, Note: e.libraryNote,
+	}
+	if e.Opts.KeyFor != nil {
+		p.KeyFor = func(id string) (*bwallet.Signer, error) {
+			if k, ok := keys[id]; ok {
+				return k, nil
+			}
+			return e.Opts.KeyFor(id)
+		}
 	}
 	if e.payer != nil {
 		p.Tip = e.payer.Tip
 	}
 	return p
+}
+
+// funder is the key the pool's coins are locked to and change is paid to.
+func (e *Engine) funder() *bwallet.Signer {
+	if e.Opts.Funder != nil {
+		return e.Opts.Funder
+	}
+	return e.Signer
 }
 
 // libraryNote passes the library's lines on, except the one that reports a
@@ -654,7 +683,7 @@ func (e *Engine) Payment(ctx context.Context, toHex string, sats uint64) (*Pay, 
 	if err != nil {
 		return nil, FeeError(fmt.Errorf("payment: %w", err))
 	}
-	change, err := e.Signer.FundScript()
+	change, err := e.funder().FundScript()
 	if err != nil {
 		payer.GiveBack()
 		return nil, err

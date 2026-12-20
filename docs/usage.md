@@ -237,24 +237,60 @@ $ bbox office new support
 office support_qzxkvbmwtr
 topic  tm_bbox_support_qzxkvbmwtr
 host   BBOX_OFFICES=support_qzxkvbmwtr
+key    02f1...3b07
+send   support_qzxkvbmwtr/02f1...3b07
+link   bfinger link add contact bbox:support_qzxkvbmwtr/02f1...3b07
 ```
 
 `<name>` is 1 to 31 lowercase letters and single underscores; the suffix is
 ten letters drawn uniformly at random, once. It keeps unrelated offices off
 each other's topic; it is not a secret. The `host` line is what a host that
-carries the office sets (docs/host.md). A recipient tells its senders the
-office, and in mode unicast its hosts, out of band.
+carries the office sets (docs/host.md).
+
+With a home, the office gets a key of its own, made by the home's wallet
+from the label `bbox/office/<office>` (spec section 6.5): senders write to
+it, and the home reads and acknowledges as it there, so the office does not
+show the home's identity key. `send` is what a sender gives `bbox send`,
+and `link` is the line that shows the office under a bfinger name. A
+recipient tells its senders the office and its key (or that line), and in
+mode unicast its hosts, out of band. The office is also queued for the
+principal's sealed index in the home (bcommon `principal`); borg's `index`
+verbs with `-app-home` commit it.
+
+## Keys
+
+```console
+$ bbox keys
+identity  03c9...51d0
+from      0247...e2aa  02f1...3b07
+office    02f1...3b07  support_qzxkvbmwtr
+```
+
+A home acts under its identity key and under context keys its wallet makes
+from a label: one per office it made, and one per recipient it writes to.
+The home keeps each label and public key (`state.json`, under `keys`), never
+a private key: the wallet makes each again from its label. Each key's
+envelopes and receipts spend funding trees of its own; their fees come from
+the home's one pool. `keys` prints them.
 
 ## Sending
 
 ```console
-$ bbox send 03a1...77c2 -m 'the invoice is attached' \
+$ bbox send support_qzxkvbmwtr/03a1...77c2 -m 'the invoice is attached' \
     -ref https://files.example.com/inv-7.pdf,4f2a...9c1d,48211
 sent    8b0e...12fa
 office  support_qzxkvbmwtr
 to      03a1...77c2
+from    0247...e2aa
 box     inbox
 ```
+
+The recipient is a key, or `OFFICE/KEY` as an office's owner gives it (the
+office is then that one). The envelope is from a key this home keeps for
+that recipient alone (`bbox/from/<recipient>`, spec section 6.5): two
+recipients cannot tell they hear from one sender, and the recipient replies
+to that key. `-identity`, or `send_from = identity` in the configuration,
+sends from the home's identity key instead, as bbox 0.10 did.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -266,6 +302,7 @@ box     inbox
 | `-expires DUR` | none; `24h` with `-pay` | the envelope's life; at least `2h` with a payment, at most `720h` |
 | `-rate R` | `1` | envelopes a second at most, at most `20` |
 | `-tree-count N` | `tree_count` | outputs of a new funding tree |
+| `-identity` | `send_from` | send from the home's identity key, not the key kept for this recipient |
 
 The body, the payment and the references are encrypted to the recipient
 (BRC-78) inside a BRC-169 envelope signed by the sender's derived key. Who
@@ -275,7 +312,7 @@ to its own message before it seals it, and the host's rules to its own
 carrier before it persists it: what a host or the recipient would refuse is
 not sent.
 
-A carrier spends one output of the home's funding tree: a mined
+A carrier spends one output of its key's funding tree: a mined
 transaction of `tree_count` outputs, minted from the pool the first time,
 and minted ahead, before the current tree runs out, so a send waits for a
 block only for the first tree. A funding tree is not published to an
@@ -334,9 +371,13 @@ the invoice is attached
 ```
 
 `list`, `read` and `internalize` take `-box BOX` or `-from KEY` (one
-question names a box or a sender, never both) and `-office OFFICE`; `list`
-also takes `-to KEY`, to list another key's open envelopes, which are
-public. Every host in `hosts` is asked the same question, page after page
+question names a box or a sender, never both) and `-office OFFICE`. They
+read as every key of the home a message may be to: its identity, the
+office's key when the office is one it made, and each key it keeps for a
+recipient (a reply comes to that key); `-to KEY` reads as that one key.
+`list -to` may name another key, to list its open envelopes, which are
+public; `read` decrypts, so its `-to` names a key of the home. `ack`
+acknowledges each envelope as the key it was read as. Every host in `hosts` is asked the same question, page after page
 (64 envelopes a page, at most 64 pages). Every answered carrier is checked
 before it is shown: the host's own admission rules, including the BRC-169
 envelope's signature and the encrypted payload's header; SPV through its
@@ -423,6 +464,13 @@ payment is taken, so `internalize` works after the envelope is
 acknowledged too, when no host answers it any more: the kept carrier is
 checked again against the headers, as a host's answer is. `ack -all`
 leaves such an envelope out, and names it.
+
+A payment to one of the home's context keys (an office's, or a key kept
+for a recipient) is read and checked, and not yet taken: the pool takes a
+payment through bcommon's `purse`, which holds the home's identity alone.
+`internalize` refuses it (exit 2) and says so; until bcommon has an embedded
+wallet over a key held in memory, a sender who pays asks for the
+recipient's identity key and sends with `-identity`.
 
 ## Retracting
 

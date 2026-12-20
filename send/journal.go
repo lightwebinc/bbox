@@ -26,15 +26,20 @@ import (
 
 // Journal makes every save of st record the pool, with the coins carried
 // over from a reconciliation that could not settle them.
+//
+// The journal is the home's own state's, whichever state st is: every
+// context key's state is saved with it, and pays from the same pool.
 func Journal(st *state.State, pool *bwallet.Pool, carried []bwallet.Output) {
-	st.OnSave(func() { st.Taking = append(pool.Outputs(), carried...) })
+	r := st.Root()
+	r.OnSave(func() { r.Taking = append(pool.Outputs(), carried...) })
 }
 
 // Unjournal ends the journal: the command ended, so the pool's file and the
 // state agree, and nothing is recorded as being taken.
 func Unjournal(st *state.State) {
-	st.OnSave(nil)
-	st.Taking = nil
+	r := st.Root()
+	r.OnSave(nil)
+	r.Taking = nil
 }
 
 // Reconcile settles what a run that stopped left in the journal. A coin the
@@ -43,7 +48,11 @@ func Unjournal(st *state.State) {
 // node is asked: a coin it shows unspent goes back in the pool; one it
 // shows spent is spent by a transaction this home did not record, and is
 // reported; one it cannot answer for is carried over to the next command.
+//
+// It reads the home's own state's journal, whichever state st is, and
+// counts the spends every context key's state records.
 func Reconcile(ctx context.Context, st *state.State, pool *bwallet.Pool, spends nodeapi.SpendSource, note func(string, ...any)) []bwallet.Output {
+	st = st.Root()
 	if len(st.Taking) == 0 {
 		return nil
 	}
@@ -83,10 +92,18 @@ func Reconcile(ctx context.Context, st *state.State, pool *bwallet.Pool, spends 
 }
 
 // recordedSpends are the outpoints spent by every transaction the home
-// records: its funding trees, adopted or not, its sweeps and its payments. A carrier spends
-// a funding output, never a coin.
-func recordedSpends(st *state.State) map[string]bool {
+// records, under its identity and every context key: its funding trees,
+// adopted or not, its sweeps and its payments. A carrier spends a funding
+// output, never a coin.
+func recordedSpends(root *state.State) map[string]bool {
 	out := map[string]bool{}
+	for _, st := range root.All() {
+		addSpends(out, st)
+	}
+	return out
+}
+
+func addSpends(out map[string]bool, st *state.State) {
 	add := func(tx *transaction.Transaction) {
 		if tx == nil {
 			return
@@ -126,5 +143,4 @@ func recordedSpends(st *state.State) map[string]bool {
 			add(tx)
 		}
 	}
-	return out
 }

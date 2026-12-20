@@ -120,6 +120,7 @@ on a regtest chain you run, for development and tests).
 | `quorum` | `all` | how many of `hosts` must hold a carrier (an envelope or a receipt) for it to count as published: `all`, `majority`, `one`, or a number up to the host count. In unicast a host that took it counts; on the plane a host that answers it by lookup does. A sweep always needs every host |
 | `rpc` | none | the node's JSON-RPC URL, used only by `fund` without `-txid` or `-beef` (coinbase: only on a regtest chain you run, for development and tests) |
 | `rpc_pass`, `rpc_user` | `bitcoin` | the node's basic auth, also for `settle = rpc:` |
+| `send_from` | `relationship` | the key `send` writes from: `relationship`, a key the wallet makes for each recipient (`bbox/from/<recipient>`), or `identity`, the home's identity key as bbox 0.10 did. `send -identity` is `identity` for one send |
 | `settle` | `arcade:<network>` on main and test | the settlement leg for what is mined (funding trees, sweeps, a payment a recipient or a payee takes): `arcade:main`, `arcade:test`, `arcade:<url>`, `arc:<url>`, `rpc:<url>` or `tcp:<host:port>` (see [Chain services](#chain-services)) |
 | `timeout` | `15s` | bounds each request; `1s` to `5m` |
 | `tree_count` | `32` | outputs of a new funding tree, 1 to 1000 |

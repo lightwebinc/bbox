@@ -20,14 +20,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/payee"
 )
 
-// Version is the state file's format version.
-const Version = 1
+// Version is the state file's format version. Version 2 added Keys; a
+// version 1 file is read as version 2 with no keys, and written back as
+// version 2, so an older bbox, which would drop the keys it does not know,
+// refuses the file rather than lose them.
+const Version = 2
 
 // File is the state file's name in the home.
 const File = "state.json"
@@ -42,8 +46,14 @@ const (
 // State is one identity's state.
 type State struct {
 	Version int `json:"version"`
-	// Identity is the identity key, compressed hex.
+	// Identity is the identity key, compressed hex: the home's own, or in
+	// a state under Keys the context key's.
 	Identity string `json:"identity"`
+	// Label is, in a state under Keys, the context label the key is made
+	// from (bcommon contextkey): bbox/office/<office> or
+	// bbox/from/<recipient>. The wallet makes the key again from it; the
+	// key itself is never written. Empty in the home's own state.
+	Label string `json:"label,omitempty"`
 	// Offices are the offices this home created (office new).
 	Offices []string `json:"offices,omitempty"`
 
@@ -96,13 +106,89 @@ type State struct {
 	// running.
 	Taking []bwallet.Output `json:"taking,omitempty"`
 
+	// Keys are the states of the home's context keys, by key (compressed
+	// hex): each signs and funds its own carriers from trees of its own,
+	// as the home's identity does, and pays its fees from the home's one
+	// pool. Only the home's own state has them; the pool's records
+	// (Payments, Taking, Book) are the home's own state's too.
+	Keys map[string]*State `json:"keys,omitempty"`
+
 	path       string
 	beforeSave func()
+	root       *State
 }
 
 // OnSave sets what runs before every Save: a publisher records the pool
-// with it. Nil clears it.
-func (s *State) OnSave(f func()) { s.beforeSave = f }
+// with it. Nil clears it. A key's state sets it on the home's.
+func (s *State) OnSave(f func()) { s.Root().beforeSave = f }
+
+// Root is the home's own state: s itself, or the state s is a key of.
+func (s *State) Root() *State {
+	if s.root != nil {
+		return s.root
+	}
+	return s
+}
+
+// Key is the state of the context key keyHex made from label, made empty
+// the first time it is asked for. It is saved with the home's state. A key
+// recorded under another label is refused.
+func (s *State) Key(label, keyHex string) (*State, error) {
+	r := s.Root()
+	if keyHex == r.Identity {
+		return nil, fmt.Errorf("state: the context key %s is the home's identity", keyHex)
+	}
+	if k, ok := r.Keys[keyHex]; ok {
+		if k.Label != label {
+			return nil, fmt.Errorf("state: key %s is recorded for %q, not %q", keyHex, k.Label, label)
+		}
+		return k, nil
+	}
+	for _, k := range r.Keys {
+		if k.Label == label {
+			return nil, fmt.Errorf("state: label %q is recorded for key %s, not %s: the wallet is not the one this home was made with", label, k.Identity, keyHex)
+		}
+	}
+	if r.Keys == nil {
+		r.Keys = map[string]*State{}
+	}
+	k := &State{Version: Version, Identity: keyHex, Label: label, root: r}
+	r.Keys[keyHex] = k
+	return k, nil
+}
+
+// ByLabel is the state of the context key made from label, or nil.
+func (s *State) ByLabel(label string) *State {
+	for _, k := range s.Root().Keys {
+		if k.Label == label {
+			return k
+		}
+	}
+	return nil
+}
+
+// ByIdentity is the home's own state or a key's whose identity is keyHex,
+// or nil.
+func (s *State) ByIdentity(keyHex string) *State {
+	r := s.Root()
+	if r.Identity == keyHex {
+		return r
+	}
+	return r.Keys[keyHex]
+}
+
+// All is the home's own state, then every key's in the order of their
+// labels.
+func (s *State) All() []*State {
+	r := s.Root()
+	out := []*State{r}
+	keys := make([]*State, 0, len(r.Keys))
+	for _, k := range r.Keys {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b *State) int { return strings.Compare(a.Label, b.Label) })
+	return append(out, keys...)
+}
 
 // PendingTree is a funding tree signed for a pool coin and not yet
 // adopted, keyed by the tree's txid.
@@ -307,18 +393,32 @@ func Load(home, identity string) (*State, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("state %s: %w", p, err)
 	}
-	if s.Version != Version {
-		return nil, fmt.Errorf("state %s: version %d, this bbox reads %d", p, s.Version, Version)
+	switch s.Version {
+	case 1:
+		s.Version = Version
+	case Version:
+	default:
+		return nil, fmt.Errorf("state %s: version %d, this bbox reads 1 and %d", p, s.Version, Version)
 	}
 	if identity != "" && s.Identity != identity {
 		return nil, fmt.Errorf("state %s: belongs to identity %s, not this home's %s", p, s.Identity, identity)
+	}
+	for hex, k := range s.Keys {
+		if k == nil || k.Identity != hex || k.Label == "" || k.Keys != nil || hex == s.Identity {
+			return nil, fmt.Errorf("state %s: key %s is not a context key's state", p, hex)
+		}
+		k.Version, k.root = Version, &s
 	}
 	s.path = p
 	return &s, nil
 }
 
-// Save writes the state atomically at mode 0600.
+// Save writes the state atomically at mode 0600. A key's state saves the
+// home's, which holds it.
 func (s *State) Save() error {
+	if s.root != nil {
+		return s.root.Save()
+	}
 	if s.beforeSave != nil {
 		s.beforeSave()
 	}

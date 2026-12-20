@@ -126,6 +126,9 @@ $ bbox office new support              # once, as a recipient
 office support_qzxkvbmwtr
 topic  tm_bbox_support_qzxkvbmwtr
 host   BBOX_OFFICES=support_qzxkvbmwtr
+key    02f1...3b07
+send   support_qzxkvbmwtr/02f1...3b07
+link   bfinger link add contact bbox:support_qzxkvbmwtr/02f1...3b07
 ```
 
 Or, without waiting for a block, hand over the payment as the BEEF your
@@ -142,20 +145,30 @@ spendable once it mines, which a later command notices by itself.
 answers it. Use it only in the development sandbox
 ([QUICKSTART.md](../QUICKSTART.md)).
 
-The identity is what you give senders. The office, and the hosts that carry
-it, you tell them out of band (or in a published profile). A host operator
-adds the `host` line to the host's configuration.
+The office has a key of its own, which your wallet makes and nobody can tie
+to your identity: give senders the `send` line (`office/key`), or show it
+under your bfinger name with the `link` line. The hosts that carry the
+office you tell them out of band (or in a published profile). A host
+operator adds the `host` line to the host's configuration. `bbox keys` lists
+every key the home acts under.
 
 ## 6. Sending
 
 ```console
-$ bbox send 03a1...77c2 -m 'the invoice is attached' \
+$ bbox send support_qzxkvbmwtr/03a1...77c2 -m 'the invoice is attached' \
     -ref https://files.example.com/inv-7.pdf,4f2a...9c1d,48211
 sent    8b0e...12fa
 office  support_qzxkvbmwtr
 to      03a1...77c2
+from    0247...e2aa
 box     inbox
 ```
+
+Each person you write to sees a different key of yours (`from`), made by
+your wallet for them alone, so two people you write to cannot tell they
+hear from the same sender; their replies come to that key, and `list` and
+`read` read them. `-identity` (or `send_from = identity`) writes from your
+identity key instead.
 
 The message is at most 16 KiB; larger content goes by reference, with its
 SHA-256 and length (and its key, when the file is encrypted), inside the
@@ -211,14 +224,19 @@ characters, escape sequences, bidirectional and zero-width characters are
 removed. A message your key cannot open is shown as `UNDECRYPTABLE`, never
 as empty.
 
-`ack` writes one receipt for up to 64 envelopes you read. Hosts that apply
+`list` and `read` read as every key the home holds that a message may be
+to: your identity, the office's key when the office is yours, and each key
+you keep for someone you wrote to. `-to KEY` reads as one of them.
+
+`ack` writes one receipt for up to 64 envelopes you read, as the key each
+was read as. Hosts that apply
 it stop answering those envelopes to the free questions, everywhere at
 once; they keep them, for as long as their policy says, for `history`.
 
 ## 8. Payments inside an envelope
 
 ```console
-$ bbox send 03a1...77c2 -m 'a coffee' -pay 5000
+$ bbox send 03a1...77c2 -m 'a coffee' -pay 5000 -identity
 $ bbox read 3f9a...c410               # as the recipient
 payment  5000 sat in 77d2...e1a0: acceptable until 2026-01-06T09:02:11Z; take it with bbox internalize 3f9a...c410
 $ bbox internalize 3f9a...c410
@@ -238,6 +256,12 @@ envelope is acknowledged. Take it promptly: until it
 mines, the sender can still spend the coin elsewhere, and is entitled to
 an hour after `expires` (one day by default). A payment the sender
 double-spent is reported as reclaimed or double-spent (exit 1).
+
+For now a payment is taken only when it is to the recipient's identity key:
+send it with `-identity`, to the identity key the recipient gives you. A
+payment to an office's key, or to a key kept for one sender, is shown by
+`read` and refused by `internalize`, which says so; a later version takes
+it.
 
 ## 9. Priced questions
 

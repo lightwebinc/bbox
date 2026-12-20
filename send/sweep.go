@@ -98,7 +98,7 @@ func (e *Engine) Retract(ctx context.Context, txid string, vouts []uint32, offic
 	if err != nil {
 		return nil, FeeError(fmt.Errorf("sweep fee: %w", err))
 	}
-	change, err := e.Signer.FundScript()
+	change, err := e.funder().FundScript()
 	if err != nil {
 		payer.GiveBack()
 		return nil, err

@@ -3,6 +3,55 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.11.0 - 2026-12-20
+
+### Upgrading
+
+- The home's state file is version 2 (it gains `keys`). bbox 0.11 reads a
+  version 1 file and writes version 2; bbox 0.10 refuses a version 2 file
+  rather than drop the keys it does not know, so do not go back to 0.10
+  with a home 0.11 has used.
+- `send` writes from a key kept for each recipient by default. A sender
+  whose recipients pinned its identity key sets `send_from = identity`
+  (or `send -identity`) to keep writing from it.
+
+### Added
+
+- Context keys, made by the home's wallet with bcommon `contextkey`, none
+  of them written to the home (spec section 6.5):
+  - an office's key (`bbox/office/<office>`): `office new` makes it and
+    prints it with the `OFFICE/KEY` a sender gives `send` and the
+    `bfinger link add contact bbox:OFFICE/KEY` line; the home reads and
+    acknowledges as it in that office. `office list` prints each office's
+    key.
+  - a key per recipient (`bbox/from/<recipient>`): every envelope to one
+    recipient is from it, so two recipients cannot tell they hear from one
+    sender, and replies come to it.
+  Each key spends funding trees of its own and pays their fees from the
+  home's one pool, with change back to it.
+- `send` takes its recipient as `OFFICE/KEY` too.
+- `keys` prints every key the home acts under and its label.
+- `list` and `read` read as every key the home holds that a message may be
+  to (its identity, the office's key, each recipient's key); `-to KEY` reads
+  as one. `ack` acknowledges as the key an envelope was read as, and `drop`
+  sweeps with the key whose tree it is. A command finishes work an earlier
+  one left under any key first.
+- Each office and each recipient key is queued for the principal's sealed
+  index (bcommon `principal`; borg's `index` verbs commit it).
+- Configuration key `send_from` (`relationship` or `identity`).
+
+### Changed
+
+- bcommon v0.58.1 (was v0.51.0), Go and the TypeScript host module alike.
+  No change to what bbox accepts, sends or stores on a host.
+
+### Known gap
+
+- A payment to a context key is read and checked, and `internalize`
+  refuses it: bcommon's purse takes a payment for the home's identity only.
+  A paying sender writes with `-identity` until bcommon has an embedded
+  wallet over a key held in memory.
+
 ## 0.10.1 - 2026-12-16
 
 ### Fixed
