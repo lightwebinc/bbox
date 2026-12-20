@@ -11,6 +11,9 @@ until 1.0, a minor release may change the configuration.
   `openPayments`). bbox 0.12 reads versions 1 to 3 and writes 3; bbox 0.11
   refuses a version 3 file rather than drop a withdrawal's record of the
   coins it spent, so do not go back to 0.11 with a home 0.12 has used.
+- A wallet home (`wallet = wire:<URL>`) holds an `identity.json` stub with
+  no key in it; bbox 0.11 and older refuse it rather than make a key of
+  their own for that home.
 
 ### Added
 
@@ -41,6 +44,19 @@ until 1.0, a minor release may change the configuration.
 - Configuration keys `wallet` and `wallet_url`; `doctor` prints where the
   key is held, the wallet payments go through, withdrawals not sent or not
   taken, and payments a wallet holds unsent.
+- `init` on a wallet home prints the wallet's identity key and asks before
+  it pins it (trust on first use); `init -yes` pins without asking.
+- `fund -pay`, `withdraw` and a wallet-paid `history` check the wallet's
+  identity key against the home's pin and refuse another wallet;
+  `-wallet-any` goes ahead with a warning. A home with no pin says which
+  identity it uses.
+- `fund -pay` asks the wallet to pay before it takes the home lock, and
+  takes the lock only to import the payment; a run stopped after the wallet
+  paid is finished with `fund -txid TXID`. A payment of another amount is
+  kept, with a warning, and the command exits non-zero.
+- `withdraw` checks, on `-redeliver`, that the payment it hands over spends
+  the recorded coins and pays the recorded amount; a coin it refused to
+  spend is listed by `doctor` as KEPT OUT.
 
 ### Changed
 

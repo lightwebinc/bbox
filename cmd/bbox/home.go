@@ -397,10 +397,15 @@ and printed.
 With wallet = wire:<URL> no key is written: the BRC-100 wallet at that
 loopback URL holds the identity key, and the home pins it (keyholder.json)
 and keeps the coin pool. A home opened later with another wallet, or with
-none, is refused.`
+none, is refused. The pin is trust on first use: init prints the identity
+key the wallet answers and pins it only once you confirm (-yes confirms);
+check it against the wallet before you do. An identity.json stub names
+keyholder.json, so that an older bbox refuses the home rather than make a
+key in it.`
 
 func cmdInit(_ context.Context, g *global, args []string) error {
 	fs := g.flagSet("init", initHelp)
+	yes := fs.Bool("yes", false, "with wallet = wire:<URL>: pin the wallet's identity key without asking")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -418,7 +423,7 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 	defer unlock()
 	var e *homeWallet
 	if g.cfg.WireURL() != "" {
-		if e, err = g.initWire(); err != nil {
+		if e, err = g.initWire(*yes); err != nil {
 			return err
 		}
 	} else {
@@ -532,6 +537,7 @@ func cmdFund(ctx context.Context, g *global, args []string) error {
 	minedOnly := fs.Bool("mined-only", g.cfg.FundMinedOnly, "with -beef or -pay, refuse a payment that has not mined yet (config key fund_mined_only)")
 	paySats := fs.Uint64("pay", 0, "have a BRC-100 wallet pay this many satoshis to the fund address, and take the payment")
 	walletURL := fs.String("wallet", "", "with -pay: the wallet that pays (default wallet_url, or the wallet holding the home's key); loopback only")
+	fs.BoolVar(&g.walletAny, "wallet-any", false, "with -pay, on a home pinned to a wallet: pay from another wallet (warns)")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -934,6 +940,9 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 				_, _ = fmt.Fprintf(out, "sweep       %s in flight; the next drop finishes it\n", sw.Txid)
 			}
 			for _, w := range st.Withdrawals {
+				for _, o := range w.KeptOut {
+					_, _ = fmt.Fprintf(out, "withdraw    coin %s (%d sat) KEPT OUT of the pool by refused withdrawal %s: the chain view could not say it is unspent; the next withdraw -yes asks again\n", o.Outpoint(), o.Satoshis, w.Txid)
+				}
 				switch {
 				case w.Refused != "":
 				case !w.Sent:

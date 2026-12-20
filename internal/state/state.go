@@ -618,6 +618,10 @@ type Withdrawal struct {
 	// Refused is why the network refused it: it never mines, its coins
 	// are back in the pool, and it is not handed over.
 	Refused string `json:"refused,omitempty"`
+	// KeptOut are coins of a refused withdrawal the chain view could not
+	// say were unspent: out of the pool until a later withdraw -yes asks
+	// again and gives back each one it shows unspent.
+	KeptOut []bwallet.Output `json:"keptOut,omitempty"`
 	// At is when it was made, RFC 3339.
 	At string `json:"at"`
 }

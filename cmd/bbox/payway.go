@@ -19,6 +19,7 @@ import (
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/purse"
 	"github.com/lightwebinc/bcommon/termsafe"
+	"github.com/lightwebinc/bcommon/walletfund"
 
 	"github.com/lightwebinc/bbox/send"
 )
@@ -223,6 +224,13 @@ func (g *global) externalWay(ctx context.Context, h *home, maxSats uint64) (*pay
 	w, err := openPayWallet(g.cfg.Originator, h.e.Wire)
 	if err != nil {
 		return nil, usage("wallet %s: %v", h.e.Wire, err)
+	}
+	id, err := walletfund.Identity(ctx, w, g.cfg.Originator)
+	if err != nil {
+		return nil, fmt.Errorf("the wallet at %s: %w", h.e.Wire, err)
+	}
+	if err := g.holdToPin(id, h.e.Wire, "history"); err != nil {
+		return nil, err
 	}
 	ext := &purse.External{Interface: w, Originator: g.cfg.Originator, MaxPay: maxSats,
 		Record: func(ref []byte, txid string, open bool) error {

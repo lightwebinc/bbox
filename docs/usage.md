@@ -609,7 +609,17 @@ mined yet is held until it mines, and the next command that spends
 collects its proof (`-mined-only` refuses it instead). A wallet that paid
 and handed over no transaction is reported with the `fund -txid` to run
 once it mines; a transaction that pays nothing to the fund address is
-refused (exit 1).
+refused (exit 1). The wallet is asked to pay before the home is locked, so
+other commands run while it waits for your approval; the lock is taken only
+to import the payment. A run stopped after the wallet paid is finished
+with `fund -txid TXID`. A payment of another amount than SATS is kept in
+the pool, with a warning naming its txid, and the command exits 1.
+
+Each of `fund -pay`, `withdraw` and a wallet-paid `history` asks the wallet
+for its identity key and checks it against the home's pin (below): another
+wallet is refused (exit 1), unless `-wallet-any` is given, which goes ahead
+and prints a warning. A home with no pin (an embedded home) prints the
+identity it uses.
 
 **`withdraw`** pays the pool's free coin back to the wallet as a BRC-29
 payment to the wallet's own identity key, which the wallet is asked for:
@@ -619,6 +629,8 @@ inside an envelope, a payment to one of the home's context keys, coin
 another command has taken, and change not mined yet stay. With no
 `-sats` every free coin is paid, less the fee; `-sats N` pays N and keeps
 the change. Without `-yes` it prints what it would pay and spends nothing.
+A coin the network refused to spend, or the chain shows spent elsewhere,
+is kept out of the pool and listed by `doctor` as `KEPT OUT`.
 
 A coin paid to a context key is never withdrawn: one transaction spending
 it with the fund key's coins would tie that key to the home on the chain,
@@ -634,13 +646,15 @@ coins leave the pool and before it is sent, and a copy is written to
 | --- | --- |
 | after the record, before the send | the next `withdraw -yes` (or `-redeliver TXID`) sends it first; `doctor` says `recorded and NOT SENT` |
 | the network refuses it for good (a coin it spends is spent elsewhere) | it is marked refused, every coin the chain view shows unspent goes back to the pool, and it is never handed over (exit 1) |
-| sent, and the wallet did not take it | the coin is paid on chain; `withdraw -redeliver TXID` hands it over again, to the wallet it pays only (exit 3 until then; `doctor` says `NOT TAKEN`) |
+| sent, and the wallet did not take it | the coin is paid on chain; `withdraw -redeliver TXID` hands it over again, to the wallet it pays only (exit 3 until then; `doctor` says `NOT TAKEN`). It first checks the transaction spends the recorded coins and pays the recorded amount and change |
 
 ### A home on a wallet of its own
 
 ```console
 $ echo 'wallet = wire:json+http://127.0.0.1:3321' >> ~/.bbox/config
 $ bbox init
+the wallet at json+http://127.0.0.1:3321 answers identity key 03a1...c4d2
+pin it as this home's identity? Check it against the wallet first; the home trusts it from now on [y/N] y
 created /home/user/.bbox around the identity key of the wallet at json+http://127.0.0.1:3321
 identity     03a1...c4d2
 fund address 1Pz8...Qe4 (main)
@@ -648,6 +662,11 @@ fund address 1Pz8...Qe4 (main)
 
 With `wallet = wire:<URL>` the identity key stays in that wallet: `init`
 writes no key, and pins the wallet's identity key in `keyholder.json`.
+The pin is trust on first use: `init` prints the identity the wallet
+answers and asks before it pins it, so check it against the wallet's own
+display; `init -yes` pins without asking. It also writes an
+`identity.json` stub with no key in it, so an older bbox refuses the home
+rather than make a key of its own for it.
 Every command asks the wallet to sign and decrypt, and refuses a wallet
 that answers another identity key (exit 1). The coin pool stays in the
 home, and is spent as on an embedded home: the wallet signs for the fund

@@ -146,8 +146,9 @@ at once. `bbox withdraw -wallet ...` shows what it would pay back to that
 wallet, and `withdraw -yes` pays it: only coin that is mined and free, to
 the wallet's own key. Set `wallet_url` to skip the flag. To keep the
 identity key itself in that wallet, set `wallet = wire:<URL>` before
-`bbox init`; the home then holds only its coin pool and state
-([usage.md](usage.md#your-own-brc-100-wallet)).
+`bbox init`, and check the identity it prints against the one your
+wallet shows before you answer `y`; the home then holds only its coin pool
+and state ([usage.md](usage.md#your-own-brc-100-wallet)).
 
 `bbox fund` without `-txid` or `-beef` mines coinbase through a node's
 `generatetoaddress`. Coinbase: only on a regtest chain you run

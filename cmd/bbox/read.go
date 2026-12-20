@@ -679,10 +679,12 @@ func (g *global) internalizeToWallet(ctx context.Context, h *home, p0 *persona, 
 	g.say("handing the payment of %s to the wallet at %s (it may ask you to approve)", it.Txid, h.e.Wire)
 	res, err := p0.signer.InternalizeAction(ctx, ia, g.cfg.Originator)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "spent") || strings.Contains(strings.ToLower(err.Error()), "double") {
-			return refused("%s: the wallet refused the payment (%v): the payment is reclaimed or double-spent", it.Txid, err)
+		// The wallet's refusal carries no type: the chain view, not the
+		// wallet's words, says whether the sender spent the inputs.
+		if by := g.spentElsewhere(ctx, payment); by != "" {
+			return refused("%s: the wallet refused the payment (%v), and the chain view shows an input spent by %s: the payment is reclaimed or double-spent", it.Txid, err, by)
 		}
-		return fmt.Errorf("%s: the wallet at %s did not take the payment: %w (internalize it again)", it.Txid, h.e.Wire, err)
+		return fmt.Errorf("%s: the wallet at %s did not take the payment: %w (nothing is recorded; internalize it again)", it.Txid, h.e.Wire, err)
 	}
 	if res != nil && !res.Accepted {
 		return refused("%s: the wallet at %s did not accept the payment", it.Txid, h.e.Wire)
@@ -693,6 +695,28 @@ func (g *global) internalizeToWallet(ctx context.Context, h *home, p0 *persona, 
 	}
 	_, _ = fmt.Fprintf(g.stdout, "internalized %d sat from %s: payment %s, taken by the wallet at %s\n", paid, from, rec.Internalized, h.e.Wire)
 	return g.ackInternalized(ctx, h, *noAck, rec, office, it.Txid)
+}
+
+// spentElsewhere names a transaction other than tx the chain view shows
+// spending one of tx's inputs, or "" when it shows none or cannot say.
+func (g *global) spentElsewhere(ctx context.Context, tx *transaction.Transaction) string {
+	hc, err := g.headerClient()
+	if err != nil {
+		return ""
+	}
+	c, err := g.chain(hc)
+	if err != nil {
+		return ""
+	}
+	for _, in := range tx.Inputs {
+		if in.SourceTXID == nil {
+			continue
+		}
+		if by, err := c.Spender(ctx, in.SourceTXID.String(), in.SourceTxOutIndex); err == nil && by != "" && by != tx.TxID().String() {
+			return by
+		}
+	}
+	return ""
 }
 
 // acceptPayment holds a payment to bcommon's acceptance rule before it is
@@ -1001,6 +1025,7 @@ func cmdHistory(ctx context.Context, g *global, args []string) error {
 	after := fs.String("after", "", "the page after this cursor <created>:<txid>")
 	all := fs.Bool("all", false, "ask every page from there on, each one paid question")
 	maxSats := fs.Uint64("max-sats", limits.DefaultMaxPrice, "the most one question is paid")
+	fs.BoolVar(&g.walletAny, "wallet-any", false, "on a home on a wallet of its own: pay from a wallet other than the pinned one (warns)")
 	total := fs.Uint64("budget", limits.DefaultBudget, "the most this command pays in all, over every page")
 	office := fs.String("office", "", "the office (default the configured office)")
 	if pos, err := parse(fs, args); err != nil {

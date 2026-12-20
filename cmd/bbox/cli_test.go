@@ -176,7 +176,8 @@ var (
 // identity initialises and funds a home and returns its identity key.
 func (h *harness) identity(name string) string {
 	h.t.Helper()
-	r := h.must(name, "", "init")
+	// A home on a wallet of its own asks before it pins the wallet's key.
+	r := h.must(name, "y\n", "init")
 	id := identityLine.FindStringSubmatch(r.stdout)
 	if id == nil {
 		h.t.Fatalf("init printed no identity:\n%s", r.stdout)

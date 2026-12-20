@@ -166,6 +166,9 @@ type global struct {
 	cfg config.Config
 	// takeLease is -take-lease: move the home's lease to this host.
 	takeLease bool
+	// walletAny is -wallet-any: a payment may go through a wallet other
+	// than the one the home is pinned to, with a warning.
+	walletAny bool
 	verbose   bool
 	stdin     io.Reader
 	stdout    io.Writer

@@ -286,7 +286,16 @@ func TestWireHome(t *testing.T) {
 	delete(h.env, "BBOX_SEND_FROM")
 	_, url := h.deskWallet("keyholder")
 	h.onWire("desk", url)
-	r := h.must("desk", "", "init")
+	// Trust on first use: nothing is pinned without a yes.
+	h.want(h.run("desk", "", "init"), exitUsage, "not pinned")
+	h.want(h.run("desk", "n\n", "init"), exitUsage, "not pinned")
+	if _, err := os.Stat(filepath.Join(h.dir, "desk", keyholderFile)); err == nil {
+		t.Fatal("a refused pin wrote keyholder.json")
+	}
+	r := h.must("desk", "y\n", "init")
+	if !strings.Contains(r.stdout, "answers identity key") {
+		t.Fatalf("init does not print the key it pins:\n%s", r.stdout)
+	}
 	desk := identityLine.FindStringSubmatch(r.stdout)
 	if desk == nil || !strings.Contains(r.stdout, "around the identity key of the wallet at "+url) {
 		t.Fatalf("init:\n%s", r.stdout)
@@ -295,8 +304,16 @@ func TestWireHome(t *testing.T) {
 	if !strings.Contains(kh, "identity    "+desk[1]) {
 		t.Fatalf("the wire home's identity %s is not the keyholder's:\n%s", desk[1], kh)
 	}
-	if _, err := os.Stat(filepath.Join(h.dir, "desk", "identity.json")); err == nil {
+	if embeddedKey(filepath.Join(h.dir, "desk")) {
 		t.Fatal("a wire home wrote a key")
+	}
+	// The stub keeps an older bbox from opening the home or making a key
+	// in it.
+	if _, err := bwallet.Open(filepath.Join(h.dir, "desk"), send.Profile); err == nil {
+		t.Fatal("an embedded open of a wire home succeeded")
+	}
+	if _, err := bwallet.Create(filepath.Join(h.dir, "desk"), send.Profile); err == nil {
+		t.Fatal("a key was made in a wire home")
 	}
 	var pin walletPin
 	if b, err := os.ReadFile(filepath.Join(h.dir, "desk", keyholderFile)); err != nil || json.Unmarshal(b, &pin) != nil || pin.Identity != desk[1] {
@@ -591,4 +608,21 @@ func TestWireHomePaysAndTakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.want(h.run("desk", "", "payee", "settle", ledger), exitUsage, "embedded wallet")
+}
+
+// A wire home pays and withdraws only through the wallet it is pinned to:
+// another wallet is refused, and -wallet-any goes ahead with a warning.
+func TestWalletPinHeld(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	_, url := h.deskWallet("keyholder")
+	_, other := h.deskWallet("stranger")
+	h.onWire("desk", url)
+	h.identity("desk")
+	h.want(h.run("desk", "", "fund", "-pay", "5000", "-wallet", other), exitRefused, "pass -wallet-any")
+	h.want(h.run("desk", "", "withdraw", "-wallet", other), exitRefused, "pass -wallet-any")
+	r := h.run("desk", "", "withdraw", "-wallet", other, "-wallet-any")
+	if !strings.Contains(r.stdout+r.stderr, "WARNING: -wallet-any") {
+		t.Fatalf("-wallet-any did not warn:\n%s%s", r.stdout, r.stderr)
+	}
 }

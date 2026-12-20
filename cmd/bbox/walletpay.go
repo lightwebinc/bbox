@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -36,6 +39,38 @@ func (g *global) payWallet(flag, use string) (string, wallet.Interface, error) {
 	return url, w, nil
 }
 
+// pinned is the identity key keyholder.json pins, or "" for a home with
+// no pin (an embedded home).
+func (g *global) pinned() string {
+	b, err := os.ReadFile(filepath.Join(g.cfg.Home, keyholderFile))
+	if err != nil {
+		return ""
+	}
+	var p walletPin
+	if json.Unmarshal(b, &p) != nil {
+		return ""
+	}
+	return p.Identity
+}
+
+// holdToPin holds the wallet a payment goes to or from, whose identity key
+// is id, to the home's pin: on a home on a wallet of its own, the wallet
+// must be that one, unless -wallet-any, which warns. A home with no pin
+// says which identity the payment goes through.
+func (g *global) holdToPin(id, url, use string) error {
+	pin := g.pinned()
+	switch {
+	case pin == "":
+		g.say("%s goes through the wallet at %s, identity key %s", use, url, id)
+	case id == pin:
+	case !g.walletAny:
+		return refused("%s: the wallet at %s answers identity key %s, and this home is pinned to %s (%s): pass -wallet-any to use another wallet", use, url, id, pin, keyholderFile)
+	default:
+		g.say("WARNING: -wallet-any: %s goes through the wallet at %s, identity key %s, not this home's pinned %s", use, url, id, pin)
+	}
+	return nil
+}
+
 // fundFromWallet has a BRC-100 wallet pay sats to the home's fund address
 // and takes the payment, as fund -beef takes the BEEF a wallet hands over.
 //
@@ -45,25 +80,38 @@ func (g *global) payWallet(flag, use string) (string, wallet.Interface, error) {
 // what it answers. A payment not mined yet is held in the pool until its
 // proof arrives, which the next command that spends collects
 // (send.CollectChange).
+//
+// The wallet pays before the home is locked: the lock is taken only to
+// import the payment and add it to the pool, so no other command waits on
+// a wallet's prompt. A run that stops between the two loses nothing: the
+// coin is at the fund address, and fund -txid takes it.
 func (g *global) fundFromWallet(ctx context.Context, flag string, sats uint64, minedOnly bool) error {
 	url, w, err := g.payWallet(flag, "fund -pay")
 	if err != nil {
+		return err
+	}
+	id, err := walletfund.Identity(ctx, w, g.cfg.Originator)
+	if err != nil {
+		return fmt.Errorf("the wallet at %s: %w", url, err)
+	}
+	if err := g.holdToPin(id, url, "fund -pay"); err != nil {
 		return err
 	}
 	hc, err := g.headerClient()
 	if err != nil {
 		return err
 	}
-	e, unlock, err := g.lockedWallet()
+	// The fund script only: the pool is not read until the lock is held.
+	opened, err := g.openWallet()
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	fund, err := e.Signer().FundScript()
+	fund, err := opened.Signer().FundScript()
 	if err != nil {
 		return err
 	}
-	g.say("asking the wallet at %s to pay %d satoshis to the fund address (it may ask you to approve)", url, sats)
+	g.say("asking the wallet at %s to pay %d satoshis to the fund address", url, sats)
+	g.say("waiting for the wallet to approve (up to %s); the home is not locked meanwhile. If this stops after the wallet paid, bbox fund -txid TXID takes the payment", payTimeout)
 	p, err := walletfund.Pay(ctx, w, g.cfg.Originator, fund, sats, "Fund a bbox home")
 	var pending *walletfund.PendingError
 	if errors.As(err, &pending) {
@@ -81,6 +129,11 @@ func (g *global) fundFromWallet(ctx context.Context, flag string, sats uint64, m
 	if len(p.BEEF) == 0 {
 		return incomplete("the wallet paid in %s and handed over no transaction: take it once it has a block with bbox fund -txid %s", p.Txid, p.Txid)
 	}
+	e, unlock, err := g.lockedWallet()
+	if err != nil {
+		return fmt.Errorf("the wallet paid in %s, and the home could not be opened to take it (%w): take it with bbox fund -txid %s", p.Txid, err, p.Txid)
+	}
+	defer unlock()
 	im, err := bwallet.ImportBEEF(ctx, p.BEEF, fund, hc, bwallet.ImportOptions{RefuseUnmined: minedOnly})
 	if err != nil {
 		// The wallet paid: the coin is at the fund address whatever the
@@ -95,5 +148,16 @@ func (g *global) fundFromWallet(ctx context.Context, flag string, sats uint64, m
 		return fmt.Errorf("the wallet paid in %s, and it was not taken (%w): take it with bbox fund -txid %s once it has a block", p.Txid, err, p.Txid)
 	}
 	g.say("paid by the wallet at %s", url)
-	return g.pool(e, im)
+	if err := g.pool(e, im); err != nil {
+		return err
+	}
+	var got uint64
+	for _, o := range im.Outputs {
+		got += o.Satoshis
+	}
+	if got != sats {
+		g.say("WARNING: the wallet was asked for %d satoshis and payment %s pays the fund address %d: it is taken as it is", sats, p.Txid, got)
+		return refused("payment %s pays %d satoshis, not the %d asked for (taken into the pool as it is)", p.Txid, got, sats)
+	}
+	return nil
 }

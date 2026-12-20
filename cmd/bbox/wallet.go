@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -57,6 +61,26 @@ const keyholderFile = "keyholder.json"
 type walletPin struct {
 	Wallet   string `json:"wallet"`
 	Identity string `json:"identity"`
+}
+
+// wireStub is the identity.json a home on a wallet of its own holds: no
+// key, a pointer to keyholderFile. bwallet.Open refuses it (no WIF), and
+// bwallet.Create refuses to write a key over it, so a bbox older than
+// 0.12, which knows only identity.json, refuses the home rather than make
+// a second key in it.
+const wireStub = `{"wif":"","keyholder":"keyholder.json","note":"this home's identity key is held by the wallet keyholder.json names; bbox 0.12 or later opens it"}` + "\n"
+
+// embeddedKey reports whether the home holds an embedded key: an
+// identity.json that is not the stub of a home on a wallet of its own.
+func embeddedKey(home string) bool {
+	b, err := os.ReadFile(filepath.Join(home, "identity.json"))
+	if err != nil {
+		return false
+	}
+	var id struct {
+		Keyholder string `json:"keyholder"`
+	}
+	return json.Unmarshal(b, &id) != nil || id.Keyholder == ""
 }
 
 // hasHome reports whether the home exists: an embedded identity, or a
@@ -112,7 +136,7 @@ func (g *global) openWallet() (*homeWallet, error) {
 		e.Mainnet = mainnet
 		return &homeWallet{signer: e.Signer(), Pool: e.Pool, Embedded: e, Mainnet: mainnet}, nil
 	}
-	if _, err := os.Stat(filepath.Join(g.cfg.Home, "identity.json")); err == nil {
+	if embeddedKey(g.cfg.Home) {
 		return nil, usage("the home %s holds an embedded key (identity.json), and wallet names %s: a home's key is in one place; unset wallet", g.cfg.Home, g.cfg.WireURL())
 	}
 	b, err := os.ReadFile(filepath.Join(g.cfg.Home, keyholderFile))
@@ -143,8 +167,12 @@ func (g *global) openWallet() (*homeWallet, error) {
 // initWire makes a home whose key is held by the wallet config key wallet
 // names: no key is written, the wallet's identity key is pinned, and the
 // pool is the home's own. It is called with the home's lock held.
-func (g *global) initWire() (*homeWallet, error) {
-	if _, err := os.Stat(filepath.Join(g.cfg.Home, "identity.json")); err == nil {
+//
+// The pin is trust on first use: the identity key the wallet answers now is
+// the one the home trusts from then on. It is printed, and pinned only
+// when the person confirms, or yes is set.
+func (g *global) initWire(yes bool) (*homeWallet, error) {
+	if embeddedKey(g.cfg.Home) {
 		return nil, usage("the home %s holds an embedded key (identity.json): a home's key is in one place", g.cfg.Home)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), g.cfg.Timeout)
@@ -162,17 +190,43 @@ func (g *global) initWire() (*homeWallet, error) {
 		}
 		g.say("the home %s exists; left as it is", g.cfg.Home)
 	} else {
+		_, _ = fmt.Fprintf(g.stdout, "the wallet at %s answers identity key %s\n", g.cfg.WireURL(), pin.Identity)
+		if !yes {
+			_, _ = fmt.Fprint(g.stdout, "pin it as this home's identity? Check it against the wallet first; the home trusts it from now on [y/N] ")
+			if !confirmed(g.stdin) {
+				return nil, usage("not pinned: nothing is written (bbox init -yes pins without asking)")
+			}
+		}
 		b, _ := json.MarshalIndent(pin, "", "  ")
 		if err := state.WriteAtomic(path, append(b, '\n'), 0o600); err != nil {
 			return nil, err
 		}
 		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity key of the wallet at", g.cfg.WireURL())
 	}
+	stub := filepath.Join(g.cfg.Home, "identity.json")
+	if _, err := os.Stat(stub); errors.Is(err, os.ErrNotExist) {
+		if err := state.WriteAtomic(stub, []byte(wireStub), 0o600); err != nil {
+			return nil, err
+		}
+	}
 	w, err := g.openWallet()
 	if err != nil {
 		return nil, err
 	}
 	return w, w.Pool.Save()
+}
+
+// confirmed reads one line from r and reports whether it is yes.
+func confirmed(r io.Reader) bool {
+	if r == nil {
+		return false
+	}
+	line, _ := bufio.NewReader(r).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	}
+	return false
 }
 
 // walletLine is doctor's line for where the identity key is held.

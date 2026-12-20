@@ -240,6 +240,8 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `fund` | `-beef FILE` | none | import that payment as the BEEF your wallet hands over (`-` for standard input; binary or hex), with no lookup |
 | `fund` | `-pay SATS` | none | have a BRC-100 wallet on this machine pay SATS to the fund address, and import the payment |
 | `fund`, `withdraw` | `-wallet URL` | `wallet_url`, else the `wallet` one | that wallet, on a loopback URL |
+| `fund`, `withdraw`, `history` | `-wallet-any` | false | go ahead with a wallet whose identity key is not the home's pin, with a warning |
+| `init` | `-yes` | false | on a wallet home, pin the wallet's identity key without asking |
 | `fund` | `-mined-only` | `fund_mined_only` | with `-beef` or `-pay`, refuse a payment that has not mined yet |
 | `fund` | `-blocks N` | 101 | coinbase: only on a regtest chain you run (development and tests); blocks to mine, or with `-rescan` blocks to re-read |
 | `fund` | `-batch N` | 30 | coinbase: only on a regtest chain you run; blocks per `generatetoaddress` call |

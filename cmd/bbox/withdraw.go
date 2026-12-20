@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 
 	"github.com/lightwebinc/bcommon/bwallet"
@@ -109,9 +110,12 @@ func derivationToken() (string, error) {
 // withdrawer is what a withdrawal runs against: the locked home, the chain
 // view, the header source's tip and the settlement leg.
 type withdrawer struct {
-	g       *global
-	h       *home
-	chain   nodeapi.Chain
+	g     *global
+	h     *home
+	chain nodeapi.Chain
+	// headers hold a kept proof to the chain as it is now: a proof a
+	// reorganization left stale is replaced by the chain view's current one.
+	headers chaintracker.ChainTracker
 	settler publish.Settler
 	fees    mint.Fees
 	tip     uint32
@@ -123,6 +127,7 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	sats := fs.Uint64("sats", 0, "pay this many satoshis and keep the change (default every free coin, less the fee)")
 	yes := fs.Bool("yes", false, "pay; without it, print what would be paid and spend nothing")
 	redeliver := fs.String("redeliver", "", "hand an earlier withdrawal to the wallet again, by its txid; spends nothing new")
+	fs.BoolVar(&g.walletAny, "wallet-any", false, "on a home pinned to a wallet, pay another wallet (warns)")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -144,6 +149,9 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return fmt.Errorf("the wallet at %s: %w", url, err)
 	}
+	if err := g.holdToPin(recipient, url, "withdraw"); err != nil {
+		return err
+	}
 	hc, err := g.headerClient()
 	if err != nil {
 		return err
@@ -152,7 +160,7 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return err
 	}
-	wd := &withdrawer{g: g, chain: chain}
+	wd := &withdrawer{g: g, chain: chain, headers: hc}
 	if wd.settler, _, err = g.settler(chain); err != nil {
 		return err
 	}
@@ -242,7 +250,15 @@ func (wd *withdrawer) parent(ctx context.Context, o bwallet.Output) (*transactio
 		if err != nil {
 			return nil, fmt.Errorf("coin %s: its proof: %w", o.Outpoint(), err)
 		}
-		return tx, nil
+		if wd.headers == nil {
+			return tx, nil
+		}
+		if ok, verr := tx.MerklePath.Verify(ctx, tx.TxID(), wd.headers); verr == nil && ok {
+			return tx, nil
+		}
+		// The kept proof does not verify against the headers now (a
+		// reorganization, or headers behind): the chain view's current
+		// proof, checked against the headers, is used instead.
 	}
 	mp, _, err := wd.chain.Proof(ctx, o.TxID)
 	if err != nil {
@@ -436,7 +452,7 @@ func (wd *withdrawer) send(ctx context.Context, n *state.Withdrawal) error {
 	if why := wd.refusal(ctx, tx, serr); why != "" {
 		return wd.refuse(ctx, n, why)
 	}
-	if serr != nil && !strings.Contains(strings.ToLower(serr.Error()), "already") {
+	if serr != nil && !wd.known(ctx, tx, serr) {
 		return incomplete("withdrawal %s is recorded and was not sent (%v): the next bbox withdraw -yes, or withdraw -redeliver %s, sends it", n.Txid, serr, n.Txid)
 	}
 	// The change is the pool's from here, spendable once it mines; it is
@@ -451,6 +467,52 @@ func (wd *withdrawer) send(ctx context.Context, n *state.Withdrawal) error {
 		return fmt.Errorf("withdrawal %s is sent and its record could not say so (the next withdraw -yes sends it again, which is harmless): %w", n.Txid, err)
 	}
 	return nil
+}
+
+// checkNotice holds a notice read from a file to its own payment: its
+// coins are exactly the payment's inputs, its change (if any) is an output
+// of the payment that is not output 0, and its amount is output 0's. A
+// notice is a file anyone could edit: what it says beside the BEEF is taken
+// only when the BEEF bears it out.
+func checkNotice(n *state.Withdrawal) error {
+	tx, err := withdrawalTx(n)
+	if err != nil {
+		return err
+	}
+	if len(tx.Inputs) != len(n.Coins) {
+		return refused("withdrawal %s: its notice names %d coin(s), and its payment spends %d", n.Txid, len(n.Coins), len(tx.Inputs))
+	}
+	for i, in := range tx.Inputs {
+		c := n.Coins[i]
+		if in.SourceTXID == nil || in.SourceTXID.String() != c.TxID || in.SourceTxOutIndex != c.Vout {
+			return refused("withdrawal %s: its notice's coin %s is not its payment's input %d", n.Txid, c.Outpoint(), i)
+		}
+	}
+	if len(tx.Outputs) == 0 || tx.Outputs[0].Satoshis != n.Satoshis {
+		return refused("withdrawal %s: its notice says %d satoshis, and its payment's output 0 does not", n.Txid, n.Satoshis)
+	}
+	if n.Change != nil {
+		v := n.Change.Vout
+		if n.Change.TxID != n.Txid || v == 0 || int(v) >= len(tx.Outputs) || tx.Outputs[v].Satoshis != n.Change.Satoshis ||
+			tx.Outputs[v].LockingScript.String() != n.Change.LockingScript {
+			return refused("withdrawal %s: its notice's change is not an output of its payment", n.Txid)
+		}
+	}
+	return nil
+}
+
+// known reports whether a submission the leg refused with err was of a
+// transaction the network already holds: the chain view decides when it
+// can say; otherwise only a leg's answer that names it known ("already in
+// mempool", "already known", "txn-already"), never any "already".
+func (wd *withdrawer) known(ctx context.Context, tx *transaction.Transaction, err error) bool {
+	if ks, ok := wd.chain.(nodeapi.KnownSource); ok {
+		if known, kerr := ks.Known(ctx, tx.TxID().String()); kerr == nil {
+			return known
+		}
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "already in mempool") || strings.Contains(m, "already known") || strings.Contains(m, "txn-already")
 }
 
 // withdrawalTx is a recorded withdrawal's transaction.
@@ -495,7 +557,8 @@ func (wd *withdrawer) refuse(ctx context.Context, n *state.Withdrawal, why strin
 		by, err := wd.chain.Spender(ctx, o.TxID, o.Vout)
 		switch {
 		case err != nil:
-			back = append(back, fmt.Sprintf("%s kept out: the chain view could not say whether it is spent (%v)", o.Outpoint(), err))
+			n.KeptOut = append(n.KeptOut, o)
+			back = append(back, fmt.Sprintf("%s kept out: the chain view could not say whether it is spent (%v); the next withdraw -yes asks again, and doctor lists it", o.Outpoint(), err))
 		case by != "":
 			back = append(back, fmt.Sprintf("%s is spent by %s", o.Outpoint(), by))
 		default:
@@ -522,6 +585,11 @@ func (wd *withdrawer) refuse(ctx context.Context, n *state.Withdrawal, why strin
 func (wd *withdrawer) finish(ctx context.Context) error {
 	for i := range wd.h.root.Withdrawals {
 		n := &wd.h.root.Withdrawals[i]
+		if len(n.KeptOut) > 0 {
+			if err := wd.giveBack(ctx, n); err != nil {
+				return err
+			}
+		}
 		if n.Sent || n.Refused != "" {
 			continue
 		}
@@ -532,6 +600,30 @@ func (wd *withdrawer) finish(ctx context.Context) error {
 		wd.g.say("withdrawal %s sent; hand it to the wallet with bbox withdraw -redeliver %s", n.Txid, n.Txid)
 	}
 	return nil
+}
+
+// giveBack asks again about each coin a refused withdrawal kept out: one
+// the chain view shows unspent goes back to the pool, one it shows spent is
+// dropped, and one it still cannot answer for stays kept out.
+func (wd *withdrawer) giveBack(ctx context.Context, n *state.Withdrawal) error {
+	var still []bwallet.Output
+	for _, o := range n.KeptOut {
+		by, err := wd.chain.Spender(ctx, o.TxID, o.Vout)
+		switch {
+		case err != nil:
+			still = append(still, o)
+		case by != "":
+			wd.g.say("coin %s kept out by withdrawal %s is spent by %s", o.Outpoint(), n.Txid, by)
+		default:
+			if err := wd.h.e.Pool.Return(o); err != nil {
+				still = append(still, o)
+				continue
+			}
+			wd.g.say("coin %s (%d sat) kept out by withdrawal %s is back in the pool", o.Outpoint(), o.Satoshis, n.Txid)
+		}
+	}
+	n.KeptOut = still
+	return wd.save(n)
 }
 
 // handOver gives the wallet the payment (internalizeAction) and records
@@ -569,7 +661,7 @@ func (wd *withdrawer) redeliver(ctx context.Context, w wallet.Interface, url, re
 		if _, err := wd.chain.TxRaw(ctx, txid); err != nil {
 			return refused("withdrawal %s is not in the home's record, and the chain view does not show its notice's transaction (%v): nothing is handed over", txid, err)
 		}
-		if _, err := withdrawalTx(notice); err != nil {
+		if err := checkNotice(notice); err != nil {
 			return err
 		}
 		notice.Sent = true
