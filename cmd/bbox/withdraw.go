@@ -253,16 +253,29 @@ func (wd *withdrawer) parent(ctx context.Context, o bwallet.Output) (*transactio
 		if wd.headers == nil {
 			return tx, nil
 		}
-		if ok, verr := tx.MerklePath.Verify(ctx, tx.TxID(), wd.headers); verr == nil && ok {
+		ok, verr := tx.MerklePath.Verify(ctx, tx.TxID(), wd.headers)
+		if verr != nil {
+			return nil, fmt.Errorf("coin %s: the header source cannot check its proof now (%w): nothing is spent", o.Outpoint(), verr)
+		}
+		if ok {
 			return tx, nil
 		}
-		// The kept proof does not verify against the headers now (a
-		// reorganization, or headers behind): the chain view's current
-		// proof, checked against the headers, is used instead.
+		// The kept proof does not hold against the headers (a
+		// reorganization): the chain view's current proof is used, once
+		// it holds against them too.
 	}
 	mp, _, err := wd.chain.Proof(ctx, o.TxID)
 	if err != nil {
 		return nil, fmt.Errorf("coin %s: its proof: %w", o.Outpoint(), err)
+	}
+	if wd.headers != nil {
+		ok, verr := mp.Verify(ctx, tx.TxID(), wd.headers)
+		switch {
+		case verr != nil:
+			return nil, fmt.Errorf("coin %s: the header source cannot check its proof now (%w): nothing is spent", o.Outpoint(), verr)
+		case !ok:
+			return nil, fmt.Errorf("coin %s: the chain view's proof does not hold against the header source: nothing is spent", o.Outpoint())
+		}
 	}
 	tx.MerklePath = mp
 	return tx, nil
@@ -658,6 +671,9 @@ func (wd *withdrawer) redeliver(ctx context.Context, w wallet.Interface, url, re
 		if err != nil {
 			return err
 		}
+		if notice.Txid != txid {
+			return refused("the notice for withdrawal %s names %s: nothing is handed over", txid, notice.Txid)
+		}
 		if _, err := wd.chain.TxRaw(ctx, txid); err != nil {
 			return refused("withdrawal %s is not in the home's record, and the chain view does not show its notice's transaction (%v): nothing is handed over", txid, err)
 		}
@@ -667,6 +683,9 @@ func (wd *withdrawer) redeliver(ctx context.Context, w wallet.Interface, url, re
 		notice.Sent = true
 		wd.h.root.Withdrawals = append(wd.h.root.Withdrawals, *notice)
 		n = wd.h.root.WithdrawalByTxid(txid)
+	} else if err := checkNotice(n); err != nil {
+		// The home's own record is held to the payment it carries too.
+		return err
 	}
 	if n.Refused != "" {
 		return refused("withdrawal %s was refused by the network (%s): it never mines, and it is not handed over", txid, n.Refused)
