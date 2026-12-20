@@ -45,6 +45,11 @@ one of the home's context keys, coin another command has taken, and change
 not mined yet stay. With no -sats every free coin is paid, less the fee;
 -sats N pays N and keeps the change, which is spendable once it mines.
 
+A coin paid to one of the home's context keys (an office's, or a key kept
+for one recipient) is never withdrawn: spending it in one transaction with
+the fund key's coins would tie that key to the home on the chain. Such a
+coin is spent by the home's sends, which fund that key's own trees.
+
 Without -yes it prints what it would pay and spends nothing. With -yes the
 withdrawal is recorded in the home's state before its coins leave the pool
 and before it is sent (and a copy, withdrawals/TXID.json, is written after

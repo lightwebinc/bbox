@@ -613,6 +613,11 @@ another command has taken, and change not mined yet stay. With no
 `-sats` every free coin is paid, less the fee; `-sats N` pays N and keeps
 the change. Without `-yes` it prints what it would pay and spends nothing.
 
+A coin paid to a context key is never withdrawn: one transaction spending
+it with the fund key's coins would tie that key to the home on the chain,
+the link the keys exist to avoid. The home's sends spend it, on that key's
+own trees.
+
 A withdrawal is recorded in the home's state (`withdrawals`) before its
 coins leave the pool and before it is sent, and a copy is written to
 `withdrawals/TXID.json` after the record; then it is handed to the wallet
