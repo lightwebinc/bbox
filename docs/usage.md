@@ -604,7 +604,7 @@ asking the wallet at json+http://127.0.0.1:3321 to pay 20000 satoshis to the fun
 paid by the wallet at json+http://127.0.0.1:3321 in 5c1e...9a04
 imported 1 of 1 output(s) paying 1Kq3...Vb7, 20000 sat, not mined yet: held until it mines, when a later command collects its proof; pool 1 output(s), 20000 sat
 $ bbox withdraw -wallet json+http://127.0.0.1:3321
-would pay 19981 satoshis from 1 free coin(s) to the wallet at json+http://127.0.0.1:3321 (identity 03a1...c4d2) as a BRC-29 payment, fee about 19 satoshis
+would pay 19980 satoshis from 1 free coin(s) to the wallet at json+http://127.0.0.1:3321 (identity 03a1...c4d2) as a BRC-29 payment, fee about 20 satoshis
 nothing was spent: run again with -yes
 $ bbox withdraw -wallet json+http://127.0.0.1:3321 -yes
 ```
