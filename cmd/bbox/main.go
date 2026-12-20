@@ -45,23 +45,32 @@ const usageText = `usage: bbox [global flags] <command> [flags] [arguments]
 
 identity (a home):
   init                         create the home: identity key and coin pool
+                               (wallet = wire:URL: the key stays in that wallet)
   fund -txid TXID              import a payment you sent from your own wallet
                                to the fund address init printed (mainnet, testnet)
   fund -beef FILE|-            import that payment as the BEEF your wallet
                                hands over, with no lookup
+  fund -pay SATS [-wallet URL] have your BRC-100 wallet on this machine pay
+                               the home, and import that payment
+  withdraw [-sats N] [-yes]    pay the pool's free coin back to that wallet
   fund [-blocks N] [-rescan]   coinbase: only on a regtest chain you run
                                (development and tests)
   office new <name>            create an office: <name>_<random suffix>, its topic,
-                               and the BBOX_OFFICES line a host takes
-  office list                  the offices this home created
+                               the BBOX_OFFICES line a host takes, and its own key
+  office list                  the offices this home created, with their keys
+  keys                         the keys this home acts under, with their labels
   doctor                       local state and reachability; reads only
 
 sending:
-  send <recipient> [box]       seal a message to a recipient's key and publish it;
+  send <recipient> [box]       seal a message to a recipient's key (or OFFICE/KEY)
+                               and publish it, from a key kept for that recipient;
                                -pay SATS puts a payment inside, -ref adds a reference
   drop <txid>... | -tree TXID  retract sent envelopes by sweeping their funding outputs
+  reclaim [txid...]            take back the coins of a payment the recipient did not
+                               take, an hour after its envelope expired
 
-reading (the home's key is the recipient):
+reading (the recipient is the office's key for an office this home made, a
+key of this home -to names, else the home's identity):
   list                         the open envelopes in the inbox, a box (-box) or
                                from a sender (-from), from every host, compared
   read [txid...]               verify, decrypt and print envelopes
@@ -157,6 +166,9 @@ type global struct {
 	cfg config.Config
 	// takeLease is -take-lease: move the home's lease to this host.
 	takeLease bool
+	// walletAny is -wallet-any: a payment may go through a wallet other
+	// than the one the home is pinned to, with a warning.
+	walletAny bool
 	verbose   bool
 	stdin     io.Reader
 	stdout    io.Writer
@@ -180,16 +192,19 @@ func init() {
 		"ack":         cmdAck,
 		"doctor":      cmdDoctor,
 		"drop":        cmdDrop,
+		"reclaim":     cmdReclaim,
 		"fund":        cmdFund,
 		"history":     cmdHistory,
 		"init":        cmdInit,
 		"internalize": cmdInternalize,
+		"keys":        cmdKeys,
 		"list":        cmdList,
 		"office":      cmdOffice,
 		"payee":       cmdPayee,
 		"read":        cmdRead,
 		"send":        cmdSend,
 		"terms":       cmdTerms,
+		"withdraw":    cmdWithdraw,
 	}
 }
 

@@ -158,3 +158,25 @@ func TestFeeKeys(t *testing.T) {
 		}
 	}
 }
+
+// wallet is embedded or wire:<loopback URL>, and wallet_url a loopback
+// URL; the wallet a payment goes through is wallet_url, else the wire one.
+func TestWalletKeys(t *testing.T) {
+	c, err := Defaults().Apply(map[string]string{"wallet": "wire:http://127.0.0.1:3301"})
+	if err != nil || c.WireURL() != "http://127.0.0.1:3301" || c.PayURL() != "http://127.0.0.1:3301" {
+		t.Fatalf("wire: %+v %v", c, err)
+	}
+	c, err = Defaults().Apply(map[string]string{"wallet": "embedded", "wallet_url": "json+http://localhost:3321"})
+	if err != nil || c.WireURL() != "" || c.PayURL() != "json+http://localhost:3321" {
+		t.Fatalf("embedded with wallet_url: %+v %v", c, err)
+	}
+	for _, bad := range []map[string]string{
+		{"wallet": "wire:http://192.0.2.1:3301"},
+		{"wallet": "http://127.0.0.1:3301"},
+		{"wallet_url": "https://wallet.example"},
+	} {
+		if _, err := Defaults().Apply(bad); err == nil {
+			t.Errorf("%v: accepted", bad)
+		}
+	}
+}

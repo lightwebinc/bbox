@@ -428,6 +428,42 @@ recipient that only wants unused value back spends only unused outputs.
 Only a mined spend retracts. Retraction reaches honest hosts only: it is not
 erasure, and a copy anyone kept stays a copy.
 
+### 6.5 Context keys
+
+Nothing in a record says which key is an identity and which is not: `from`,
+`to` and `by` are each "a key", and every rule above holds for any key. A
+client chooses which of its keys to use. The reference client makes them,
+beside the home's identity key, from the home's wallet with bcommon
+`contextkey` (protocol `[2, "bstack context key"]`, key id `1`, counterparty
+`self`, the HMAC of the label; bcommon `docs/context-keys.md`):
+
+| Label | Key | Used as |
+| --- | --- | --- |
+| `bbox/office/<office>` | an office's key, made when the office is | the `to` others write to at that office, and the `to` and `by` its owner reads and acknowledges as there |
+| `bbox/from/<recipient>` | a relationship's key, `<recipient>` the recipient's key in compressed hex | the `from` of every envelope to that recipient, and so the `to` of the recipient's replies |
+
+A key's carriers spend its own funding trees (section 6.3); the fee inputs
+of those trees and of its sweeps come from the home's one coin pool, and
+change goes back to it. A key ties nothing to another key or to the
+identity key, but its trees' fee inputs and change do: they are locked to
+the home's one fund key, and every carrier carries its tree, so two
+recipients who compare can tie one sender's keys together.
+
+Only the wallet that holds the root makes a key again, and only from its
+label. A home that is lost loses the labels, and with a relationship's
+label (which names the recipient) the key itself, unless the principal's
+sealed index holds it (bcommon `principal`): the reference client queues
+every key it makes for that index, and queues again any key missing from
+it.
+
+The labels are frozen: another label makes another key, and an office or a
+relationship already used under the old one is stranded.
+
+An office is shown to a sender as `<office>/<office key>` (printable ASCII,
+109 bytes at most): what `bbox send` takes as its recipient, and the unit of
+a `bbox` link in a bfinger record (`contact bbox:<office>/<key>`, bfinger
+`docs/committed-record.md` section 5).
+
 ## 7. Offices and lookup
 
 ### 7.1 Office identifiers and topics

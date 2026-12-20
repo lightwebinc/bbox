@@ -86,7 +86,8 @@ func TestPaymentInsideAnEnvelopeIsInternalized(t *testing.T) {
 		t.Fatalf("ack -all:\n%s\n%s", r.stdout, r.stderr)
 	}
 	_ = plain
-	h.must("bob", "", "ack", tx2)
+	h.want(h.run("bob", "", "ack", tx2), exitUsage, "not yet taken")
+	h.must("bob", "", "ack", tx2, "-force")
 	r = h.must("bob", "", "internalize", tx2)
 	if !strings.Contains(r.stderr, "using the carrier kept when it was read") || !strings.Contains(r.stdout, "internalized 3000 sat") {
 		t.Fatalf("internalize after ack:\n%s\n%s", r.stdout, r.stderr)
@@ -325,7 +326,7 @@ func TestLimitsAndUsage(t *testing.T) {
 	}
 	h.want(h.run("alice", "", append([]string{"send", bob, "-m", "x"}, refs...)...), exitUsage, "over the limit of 32")
 	h.want(h.run("alice", "", "send", bob, "-m", "x", "-tree-count", "1001"), exitUsage, "-tree-count 1001 is over the limit of 1000")
-	h.want(h.run("alice", "", "send", "02"+strings.Repeat("ff", 32), "-m", "x"), exitUsage, "is not an identity key")
+	h.want(h.run("alice", "", "send", "02"+strings.Repeat("ff", 32), "-m", "x"), exitUsage, "is not a key (66 lowercase hex characters) or OFFICE/KEY")
 	h.want(h.run("alice", "", "send", bob, "Inbox", "-m", "x"), exitUsage, "box name grammar")
 	h.want(h.run("alice", "", "send", bob, "-m", "x", "-pay", "10", "-expires", "1h"), exitUsage, "at least 2h")
 	h.want(h.run("alice", "", "send", bob), exitUsage, "nothing to send")

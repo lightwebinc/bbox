@@ -30,11 +30,23 @@ func (r *refFlags) Set(v string) error { *r = append(*r, v); return nil }
 
 const sendHelp = `usage: bbox send <recipient> [box] [-m TEXT | -file PATH] [-pay SATS]
                  [-ref URL,SHA256,LENGTH[,KEY]]... [-expires DUR] [-office OFFICE]
+                 [-identity]
 
-Seal a message to the recipient's identity key (66 hex characters) in box
-(default the configured box, else inbox), in the office the recipient
-reads, and publish it: once to the facade on the plane, or to every host in
-mode unicast. The message is TEXT, the file PATH, or standard input.
+Seal a message to the recipient's key (66 hex characters) in box (default
+the configured box, else inbox), in the office the recipient reads, and
+publish it: once to the facade on the plane, or to every host in mode
+unicast. The message is TEXT, the file PATH, or standard input. The
+recipient may be given as OFFICE/KEY, the form an office's owner publishes
+(bbox office new, a bfinger link): the office is then that one.
+
+The envelope is from a key this home keeps for this recipient alone
+(bbox/from/<recipient>, made by the wallet): not the identity key, and not
+derivable from it, and the recipient replies to that key. Its funding trees
+are paid from the home's one pool, whose fund key every carrier's tree
+shows, so two recipients who compare can still tell they hear from one
+sender (docs/limits.md).
+-identity (or send_from = identity) sends from the home's identity key
+instead, as bbox 0.10 did.
 
 The body is encrypted to the recipient (BRC-78); who wrote to whom, when,
 in which box and office, is public. -pay puts a BRC-29 payment of SATS
@@ -55,6 +67,7 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 	pay := fs.Uint64("pay", 0, "satoshis of a payment inside the envelope")
 	expires := fs.Duration("expires", 0, "how long the envelope stays open (0: no expiry of its own; 24h with -pay)")
 	office := fs.String("office", "", "the office (default the configured office)")
+	asIdentity := fs.Bool("identity", false, "send from the home's identity key, not the key kept for this recipient")
 	treeCount := fs.Int("tree-count", g.cfg.TreeCount, "outputs of a new funding tree")
 	rate := fs.Float64("rate", limits.DefaultRate, "envelopes a second at most")
 	var refs refFlags
@@ -66,9 +79,16 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 	if len(pos) < 1 || len(pos) > 2 {
 		return usage("send <recipient> [box]")
 	}
-	to, err := guard.ParsePubKeyHex(pos[0])
-	if err != nil || hex.EncodeToString(to.Compressed()) != pos[0] {
-		return usage("recipient %q is not an identity key (66 lowercase hex characters)", termsafe.Abbrev(pos[0]))
+	recipient := pos[0]
+	if o, k, ok := strings.Cut(recipient, "/"); ok {
+		if *office != "" && *office != o {
+			return usage("the recipient names office %s and -office names %s", termsafe.Abbrev(o), termsafe.Abbrev(*office))
+		}
+		*office, recipient = o, k
+	}
+	to, err := guard.ParsePubKeyHex(recipient)
+	if err != nil || hex.EncodeToString(to.Compressed()) != recipient {
+		return usage("recipient %q is not a key (66 lowercase hex characters) or OFFICE/KEY", termsafe.Abbrev(pos[0]))
 	}
 	box := g.cfg.Box
 	if len(pos) == 2 {
@@ -130,12 +150,29 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
+	if !*asIdentity && g.cfg.SendFrom != config.SendFromIdentity {
+		label, err := fromLabel(to.Compressed())
+		if err != nil {
+			return err
+		}
+		p, err := g.derive(ctx, h, label)
+		if err != nil {
+			return err
+		}
+		h.act(p)
+	}
 	eng, err := g.engine(ctx, h, *treeCount)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = eng.Close(context.WithoutCancel(ctx)) }()
-	if wait := time.Until(time.UnixMilli(h.st.LastSentMs).Add(limits.Gap(*rate))); wait > 0 {
+	// The rate is the home's, whichever key sends: every host on the
+	// office receives every envelope.
+	var last int64
+	for _, st := range h.root.All() {
+		last = max(last, st.LastSentMs)
+	}
+	if wait := time.Until(time.UnixMilli(last).Add(limits.Gap(*rate))); wait > 0 {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -152,7 +189,7 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 		doc.Set(boxrec.PlainBody, body)
 	}
 	if *pay > 0 {
-		p, err := eng.Payment(ctx, pos[0], *pay)
+		p, err := eng.Payment(ctx, recipient, *pay)
 		if err != nil {
 			return err
 		}
@@ -185,7 +222,7 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 		}
 		return err
 	}
-	_, _ = fmt.Fprintf(g.stdout, "sent    %s\noffice  %s\nto      %s\nbox     %s\n", sent.Txid, off, sent.To, box)
+	_, _ = fmt.Fprintf(g.stdout, "sent    %s\noffice  %s\nto      %s\nfrom    %s\nbox     %s\n", sent.Txid, off, sent.To, h.me.signer.IdentityHex(), box)
 	if sent.Expires > 0 {
 		_, _ = fmt.Fprintf(g.stdout, "expires %s\n", boxrec.RFC3339(sent.Expires))
 	}
@@ -247,19 +284,21 @@ func parseRefs(refs []string) ([]any, error) {
 	return out, nil
 }
 
-const ackHelp = `usage: bbox ack <txid>... [-all] [-office OFFICE]
+const ackHelp = `usage: bbox ack <txid>... [-all] [-office OFFICE] [-force]
 
 Acknowledge envelopes this identity has read (bbox read), with one receipt
 per 64 envelopes: every host that applies the receipt stops answering them
 to the free questions and keeps them, for as long as its policy says, for
 the priced history. -all acknowledges every envelope read and not yet
-acknowledged. A receipt is itself a carrier on one of this identity's
-funding outputs.`
+acknowledged. An envelope whose payment is not yet taken is left out, by
+txid as by -all, unless -force: internalize takes it and acknowledges it.
+A receipt is itself a carrier on one of this identity's funding outputs.`
 
 func cmdAck(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("ack", ackHelp)
 	all := fs.Bool("all", false, "every envelope read and not yet acknowledged")
 	office := fs.String("office", "", "with -all: only this office")
+	force := fs.Bool("force", false, "acknowledge an envelope whose payment is not taken")
 	treeCount := fs.Int("tree-count", g.cfg.TreeCount, "outputs of a new funding tree")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -273,61 +312,98 @@ func cmdAck(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
-	byOffice := map[string][]string{}
-	var order []string
-	add := func(r *state.Received) {
-		if _, ok := byOffice[r.Office]; !ok {
-			order = append(order, r.Office)
+	// Envelopes are acknowledged by the key they were read as: a receipt
+	// is by the envelope's recipient. One group per key, then per office.
+	type group struct {
+		st       *state.State
+		byOffice map[string][]string
+		order    []string
+	}
+	var groups []*group
+	add := func(st *state.State, r *state.Received) {
+		var gr *group
+		for _, x := range groups {
+			if x.st == st {
+				gr = x
+			}
 		}
-		if !slices.Contains(byOffice[r.Office], r.Txid) {
-			byOffice[r.Office] = append(byOffice[r.Office], r.Txid)
+		if gr == nil {
+			gr = &group{st: st, byOffice: map[string][]string{}}
+			groups = append(groups, gr)
+		}
+		if _, ok := gr.byOffice[r.Office]; !ok {
+			gr.order = append(gr.order, r.Office)
+		}
+		if !slices.Contains(gr.byOffice[r.Office], r.Txid) {
+			gr.byOffice[r.Office] = append(gr.byOffice[r.Office], r.Txid)
 		}
 	}
 	if *all {
-		for i := range h.st.Received {
-			r := &h.st.Received[i]
-			if r.Acked != "" || (*office != "" && r.Office != *office) {
-				continue
+		for _, st := range h.root.All() {
+			for i := range st.Received {
+				r := &st.Received[i]
+				if r.Acked != "" || (*office != "" && r.Office != *office) {
+					continue
+				}
+				if r.Paid > 0 && r.Internalized == "" {
+					// A recipient that internalizes acknowledges; -all leaves the
+					// envelope to internalize, which works after an ack too.
+					g.say("%s carries a payment of %d sat not yet taken: bbox internalize %s (it acknowledges), or ack -force it by txid", r.Txid, r.Paid, r.Txid)
+					continue
+				}
+				add(st, r)
 			}
-			if r.Paid > 0 && r.Internalized == "" {
-				// A recipient that internalizes acknowledges; -all leaves the
-				// envelope to internalize, which works after an ack too.
-				g.say("%s carries a payment of %d sat not yet taken: bbox internalize %s (it acknowledges), or ack it by txid", r.Txid, r.Paid, r.Txid)
-				continue
-			}
-			add(r)
 		}
-		if len(order) == 0 {
+		if len(groups) == 0 {
 			_, _ = fmt.Fprintln(g.stdout, "nothing to acknowledge: every envelope read is acknowledged")
 			return nil
 		}
 	}
 	for _, id := range pos {
-		r := h.st.ReceivedByTxid(id)
-		if r == nil {
+		var found bool
+		for _, st := range h.root.All() {
+			if r := st.ReceivedByTxid(id); r != nil {
+				if r.Paid > 0 && r.Internalized == "" && r.Accepted == "" && !*force {
+					return usage("%s carries a payment of %d sat not yet taken: bbox internalize %s takes it and acknowledges it; ack -force acknowledges it without", termsafe.Abbrev(id), r.Paid, termsafe.Abbrev(id))
+				}
+				add(st, r)
+				found = true
+				break
+			}
+		}
+		if !found {
 			return usage("%s is not an envelope this home has read: bbox read it first (a recipient acknowledges what it has read)", termsafe.Abbrev(id))
 		}
-		add(r)
 	}
-	eng, err := g.engine(ctx, h, *treeCount)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = eng.Close(context.WithoutCancel(ctx)) }()
-	for _, off := range order {
-		ids := byOffice[off]
-		for len(ids) > 0 {
-			n := min(len(ids), boxrec.MaxAcks)
-			rc, err := eng.Receipt(ctx, off, ids[:n])
-			if err != nil {
-				g.tallies(eng)
-				return err
+	for _, gr := range groups {
+		p, err := g.holding(ctx, h, gr.st.Identity)
+		if err != nil {
+			return err
+		}
+		h.act(p)
+		eng, err := g.engine(ctx, h, *treeCount)
+		if err != nil {
+			return err
+		}
+		for _, off := range gr.order {
+			ids := gr.byOffice[off]
+			for len(ids) > 0 {
+				n := min(len(ids), boxrec.MaxAcks)
+				rc, err := eng.Receipt(ctx, off, ids[:n])
+				if err != nil {
+					g.tallies(eng)
+					_ = eng.Close(context.WithoutCancel(ctx))
+					return err
+				}
+				_, _ = fmt.Fprintf(g.stdout, "acknowledged %d envelope(s) in %s with receipt %s\n", n, off, rc.Txid)
+				ids = ids[n:]
 			}
-			_, _ = fmt.Fprintf(g.stdout, "acknowledged %d envelope(s) in %s with receipt %s\n", n, off, rc.Txid)
-			ids = ids[n:]
+		}
+		g.tallies(eng)
+		if err := eng.Close(context.WithoutCancel(ctx)); err != nil {
+			return err
 		}
 	}
-	g.tallies(eng)
 	return nil
 }
 
@@ -367,30 +443,43 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
+	// A sweep spends one key's funding tree, so it is built by that key:
+	// each plan is a tree and the state of the key that owns it.
 	type plan struct {
+		st      *state.State
 		tree    string
 		vouts   []uint32
 		offices []string
 	}
 	var plans []*plan
-	find := func(t string) *plan {
+	find := func(st *state.State, t string) *plan {
 		for _, p := range plans {
-			if p.tree == t {
+			if p.st == st && p.tree == t {
 				return p
 			}
 		}
-		p := &plan{tree: t}
+		p := &plan{st: st, tree: t}
 		plans = append(plans, p)
 		return p
 	}
 	if *tree != "" {
-		p := find(*tree)
-		for _, s := range h.st.Sent {
+		var owner *state.State
+		for _, st := range h.root.All() {
+			if holdsTree(st, *tree) {
+				owner = st
+				break
+			}
+		}
+		if owner == nil {
+			return usage("tree %s is not a funding tree this home recorded", termsafe.Abbrev(*tree))
+		}
+		p := find(owner, *tree)
+		for _, s := range owner.Sent {
 			if s.Tree == *tree && !slices.Contains(p.offices, s.Office) {
 				p.offices = append(p.offices, s.Office)
 			}
 		}
-		for _, r := range h.st.Receipts {
+		for _, r := range owner.Receipts {
 			if r.Tree == *tree && !slices.Contains(p.offices, r.Office) {
 				p.offices = append(p.offices, r.Office)
 			}
@@ -400,7 +489,14 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 		}
 	}
 	for _, id := range pos {
-		s := h.st.SentByTxid(id)
+		var s *state.Sent
+		var owner *state.State
+		for _, st := range h.root.All() {
+			if s = st.SentByTxid(id); s != nil {
+				owner = st
+				break
+			}
+		}
 		if s == nil {
 			return usage("%s is not an envelope this home sent", termsafe.Abbrev(id))
 		}
@@ -408,7 +504,7 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 			g.say("%s is retracted already, by sweep %s", id, s.Swept)
 			continue
 		}
-		p := find(s.Tree)
+		p := find(owner, s.Tree)
 		if !slices.Contains(p.vouts, s.Vout) {
 			p.vouts = append(p.vouts, s.Vout)
 		}
@@ -416,6 +512,42 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 			p.offices = append(p.offices, s.Office)
 		}
 	}
+	for _, p := range plans {
+		if err := g.dropPlan(ctx, h, p.st, p.tree, p.vouts, p.offices, *tree != "", *yes); err != nil {
+			return err
+		}
+	}
+	if len(plans) > 0 && (*tree == "" || *yes) {
+		g.say("retraction reaches honest hosts only: it is not erasure, and a copy anyone kept stays a copy")
+	}
+	return nil
+}
+
+// holdsTree reports whether st records the funding tree txid.
+func holdsTree(st *state.State, txid string) bool {
+	if st.Tree != nil && st.Tree.Txid == txid {
+		return true
+	}
+	for _, t := range append(slices.Clone(st.Trees), st.Ahead...) {
+		if t.Txid == txid {
+			return true
+		}
+	}
+	return false
+}
+
+// dropPlan sweeps vouts of tree, the funding tree of the key whose state
+// is st, and publishes the sweep to offices. whole is -tree: every output
+// of the tree, swept only with yes.
+func (g *global) dropPlan(ctx context.Context, h *home, st *state.State, tree string, vouts []uint32, offices []string, whole, yes bool) error {
+	p, err := g.holding(ctx, h, st.Identity)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return fmt.Errorf("no key of this home is %s", st.Identity)
+	}
+	h.act(p)
 	// Work an earlier command left unfinished (an envelope a host has not
 	// taken) does not stop a retraction: it is reported and left.
 	eng, err := g.engineFor(ctx, h, g.cfg.TreeCount, true)
@@ -423,50 +555,47 @@ func cmdDrop(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer func() { _ = eng.Close(context.WithoutCancel(ctx)) }()
-	for _, p := range plans {
-		if *tree != "" {
-			t, ok := eng.TreeOf(p.tree)
-			if !ok {
-				return usage("tree %s is not a funding tree this home recorded", termsafe.Abbrev(p.tree))
-			}
-			for v := uint32(0); v < t.Count; v++ {
-				p.vouts = append(p.vouts, v)
-			}
-			if !*yes {
-				_, _ = fmt.Fprintf(g.stdout, "would sweep %d output(s) of %s, retracting every carrier on them in %s; add -yes\n", len(p.vouts), p.tree, strings.Join(p.offices, ", "))
-				return nil
-			}
+	if whole {
+		t, ok := eng.TreeOf(tree)
+		if !ok {
+			return usage("tree %s is not a funding tree this home recorded", termsafe.Abbrev(tree))
 		}
-		if len(p.vouts) == 0 {
-			continue
+		for v := uint32(0); v < t.Count; v++ {
+			vouts = append(vouts, v)
 		}
-		if len(p.offices) == 0 {
-			return usage("no office to publish the sweep of %s to: set office (or -office)", p.tree)
+		if !yes {
+			_, _ = fmt.Fprintf(g.stdout, "would sweep %d output(s) of %s, retracting every carrier on them in %s; add -yes\n", len(vouts), tree, strings.Join(offices, ", "))
+			return nil
 		}
-		// A sweep refused because another transaction spends one of its
-		// inputs (its fee coin, or an output swept since the node was
-		// asked) is built again without that input.
-		sw, err := eng.Retract(ctx, p.tree, p.vouts, p.offices)
-		for try := 0; try < 2; try++ {
-			var again *send.SweepRefusedError
-			if !errors.As(err, &again) {
-				break
-			}
-			g.say("%v", err)
-			sw, err = eng.Retract(ctx, p.tree, p.vouts, p.offices)
-		}
-		if err != nil {
-			g.tallies(eng)
-			var re *send.SweepRefusedError
-			if errors.As(err, &re) {
-				return refused("%v", re)
-			}
-			return err
-		}
-		_, _ = fmt.Fprintf(g.stdout, "retracted %d funding output(s) of %s: sweep %s mined at height %d, published to %s\n",
-			len(sw.Vouts), p.tree, sw.Txid, sw.Height, strings.Join(sw.Offices, ", "))
 	}
-	g.say("retraction reaches honest hosts only: it is not erasure, and a copy anyone kept stays a copy")
+	if len(vouts) == 0 {
+		return nil
+	}
+	if len(offices) == 0 {
+		return usage("no office to publish the sweep of %s to: set office (or -office)", tree)
+	}
+	// A sweep refused because another transaction spends one of its
+	// inputs (its fee coin, or an output swept since the node was
+	// asked) is built again without that input.
+	sw, err := eng.Retract(ctx, tree, vouts, offices)
+	for try := 0; try < 2; try++ {
+		var again *send.SweepRefusedError
+		if !errors.As(err, &again) {
+			break
+		}
+		g.say("%v", err)
+		sw, err = eng.Retract(ctx, tree, vouts, offices)
+	}
+	if err != nil {
+		g.tallies(eng)
+		var re *send.SweepRefusedError
+		if errors.As(err, &re) {
+			return refused("%v", re)
+		}
+		return err
+	}
+	_, _ = fmt.Fprintf(g.stdout, "retracted %d funding output(s) of %s: sweep %s mined at height %d, published to %s\n",
+		len(sw.Vouts), tree, sw.Txid, sw.Height, strings.Join(sw.Offices, ", "))
 	g.tallies(eng)
 	return nil
 }

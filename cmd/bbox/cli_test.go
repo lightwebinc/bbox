@@ -50,6 +50,9 @@ type harness struct {
 	paidS  *httptest.Server
 	env    map[string]string
 	office string
+	// homeEnv is environment for one home only, over env: a home on a
+	// wallet of its own names it here.
+	homeEnv map[string]map[string]string
 
 	mu sync.Mutex
 	// onSend, when set, runs once, before the chain takes the next
@@ -100,7 +103,7 @@ func (h *harness) serveChain(w http.ResponseWriter, r *http.Request) {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: t.TempDir(), chain: testchain.New(700)}
+	h := &harness{t: t, dir: t.TempDir(), chain: testchain.New(700), homeEnv: map[string]map[string]string{}}
 	h.a, h.b = testchain.NewHost(h.chain), testchain.NewHost(h.chain)
 	h.chainS = httptest.NewServer(http.HandlerFunc(h.serveChain))
 	h.aS, h.bS = httptest.NewServer(h.a), httptest.NewServer(h.b)
@@ -117,7 +120,10 @@ func newHarness(t *testing.T) *harness {
 		"BBOX_FACADE":     h.planeS.URL,
 		"BBOX_HOSTS":      h.aS.URL + "," + h.bS.URL,
 		"BBOX_HEADER_URL": h.chainS.URL,
-		"LANG":            "C.UTF-8",
+		// The flows written before context keys send from the identity;
+		// keys_test.go runs the default, a key per recipient.
+		"BBOX_SEND_FROM": "identity",
+		"LANG":           "C.UTF-8",
 	}
 	return h
 }
@@ -134,6 +140,9 @@ func (h *harness) run(name, stdin string, args ...string) result {
 	env := func(k string) string {
 		if k == "BBOX_HOME" {
 			return filepath.Join(h.dir, name)
+		}
+		if v, ok := h.homeEnv[name][k]; ok {
+			return v
 		}
 		return h.env[k]
 	}
@@ -167,7 +176,8 @@ var (
 // identity initialises and funds a home and returns its identity key.
 func (h *harness) identity(name string) string {
 	h.t.Helper()
-	r := h.must(name, "", "init")
+	// A home on a wallet of its own asks before it pins the wallet's key.
+	r := h.must(name, "y\n", "init")
 	id := identityLine.FindStringSubmatch(r.stdout)
 	if id == nil {
 		h.t.Fatalf("init printed no identity:\n%s", r.stdout)
@@ -229,6 +239,9 @@ func (h *harness) global(name string) (*global, *bytes.Buffer, *bytes.Buffer) {
 	env := func(k string) string {
 		if k == "BBOX_HOME" {
 			return filepath.Join(h.dir, name)
+		}
+		if v, ok := h.homeEnv[name][k]; ok {
+			return v
 		}
 		return h.env[k]
 	}

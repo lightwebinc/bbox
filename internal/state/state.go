@@ -20,14 +20,19 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/payee"
 )
 
-// Version is the state file's format version.
-const Version = 1
+// Version is the state file's format version. Version 2 added Keys, and
+// version 3 Withdrawals and OpenPayments; an older file is read as version
+// 3 with none, and written back as version 3, so an older bbox, which would
+// drop what it does not know (and with a withdrawal, the record of coins
+// it spent), refuses the file rather than lose it.
+const Version = 3
 
 // File is the state file's name in the home.
 const File = "state.json"
@@ -42,8 +47,14 @@ const (
 // State is one identity's state.
 type State struct {
 	Version int `json:"version"`
-	// Identity is the identity key, compressed hex.
+	// Identity is the identity key, compressed hex: the home's own, or in
+	// a state under Keys the context key's.
 	Identity string `json:"identity"`
+	// Label is, in a state under Keys, the context label the key is made
+	// from (bcommon contextkey): bbox/office/<office> or
+	// bbox/from/<recipient>. The wallet makes the key again from it; the
+	// key itself is never written. Empty in the home's own state.
+	Label string `json:"label,omitempty"`
 	// Offices are the offices this home created (office new).
 	Offices []string `json:"offices,omitempty"`
 
@@ -86,6 +97,19 @@ type State struct {
 	// transaction that spends the coin.
 	Payments []Payment `json:"payments,omitempty"`
 
+	// OpenPayments are the payments a wallet of the home's own made for a
+	// priced question and holds unsent (purse.External): recorded before
+	// the payment is handed to the host, and closed once the wallet sends
+	// or lets it go. One still here when a command starts was left by a
+	// run that stopped, and holds the wallet's coins until it is settled.
+	// The home's own state only.
+	OpenPayments []OpenPayment `json:"openPayments,omitempty"`
+
+	// Withdrawals are the payments withdraw made from the pool to the
+	// home's own wallet: recorded before their coins leave the pool and
+	// before they are sent. The home's own state only.
+	Withdrawals []Withdrawal `json:"withdrawals,omitempty"`
+
 	// Taking is the coin pool as it stood when a command that spends from
 	// it last saved this state: the record made before a coin is taken. A
 	// coin leaves the pool's own file the moment it is taken, before the
@@ -96,13 +120,89 @@ type State struct {
 	// running.
 	Taking []bwallet.Output `json:"taking,omitempty"`
 
+	// Keys are the states of the home's context keys, by key (compressed
+	// hex): each signs and funds its own carriers from trees of its own,
+	// as the home's identity does, and pays its fees from the home's one
+	// pool. Only the home's own state has them; the pool's records
+	// (Payments, Taking, Book) are the home's own state's too.
+	Keys map[string]*State `json:"keys,omitempty"`
+
 	path       string
 	beforeSave func()
+	root       *State
 }
 
 // OnSave sets what runs before every Save: a publisher records the pool
-// with it. Nil clears it.
-func (s *State) OnSave(f func()) { s.beforeSave = f }
+// with it. Nil clears it. A key's state sets it on the home's.
+func (s *State) OnSave(f func()) { s.Root().beforeSave = f }
+
+// Root is the home's own state: s itself, or the state s is a key of.
+func (s *State) Root() *State {
+	if s.root != nil {
+		return s.root
+	}
+	return s
+}
+
+// Key is the state of the context key keyHex made from label, made empty
+// the first time it is asked for. It is saved with the home's state. A key
+// recorded under another label is refused.
+func (s *State) Key(label, keyHex string) (*State, error) {
+	r := s.Root()
+	if keyHex == r.Identity {
+		return nil, fmt.Errorf("state: the context key %s is the home's identity", keyHex)
+	}
+	if k, ok := r.Keys[keyHex]; ok {
+		if k.Label != label {
+			return nil, fmt.Errorf("state: key %s is recorded for %q, not %q", keyHex, k.Label, label)
+		}
+		return k, nil
+	}
+	for _, k := range r.Keys {
+		if k.Label == label {
+			return nil, fmt.Errorf("state: label %q is recorded for key %s, not %s: the wallet is not the one this home was made with", label, k.Identity, keyHex)
+		}
+	}
+	if r.Keys == nil {
+		r.Keys = map[string]*State{}
+	}
+	k := &State{Version: Version, Identity: keyHex, Label: label, root: r}
+	r.Keys[keyHex] = k
+	return k, nil
+}
+
+// ByLabel is the state of the context key made from label, or nil.
+func (s *State) ByLabel(label string) *State {
+	for _, k := range s.Root().Keys {
+		if k.Label == label {
+			return k
+		}
+	}
+	return nil
+}
+
+// ByIdentity is the home's own state or a key's whose identity is keyHex,
+// or nil.
+func (s *State) ByIdentity(keyHex string) *State {
+	r := s.Root()
+	if r.Identity == keyHex {
+		return r
+	}
+	return r.Keys[keyHex]
+}
+
+// All is the home's own state, then every key's in the order of their
+// labels.
+func (s *State) All() []*State {
+	r := s.Root()
+	out := []*State{r}
+	keys := make([]*State, 0, len(r.Keys))
+	for _, k := range r.Keys {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b *State) int { return strings.Compare(a.Label, b.Label) })
+	return append(out, keys...)
+}
 
 // PendingTree is a funding tree signed for a pool coin and not yet
 // adopted, keyed by the tree's txid.
@@ -224,6 +324,19 @@ type Sent struct {
 	// payment transaction, never broadcast by the sender.
 	Paid        uint64 `json:"paid,omitempty"`
 	PaymentTxid string `json:"paymentTxid,omitempty"`
+	// PaymentRaw is the payment transaction, hex, and PaymentCoins the
+	// pool coins it spends, as the pool held them: what a reclaim spends
+	// again (spec section 10). An envelope sent before 0.11.0 has neither.
+	PaymentRaw   string           `json:"paymentRaw,omitempty"`
+	PaymentCoins []bwallet.Output `json:"paymentCoins,omitempty"`
+	// Reclaimed is the transaction that spent the payment's coins back to
+	// the home after the envelope expired, and ReclaimRaw its bytes, hex:
+	// recorded before it is sent, so a run that stops sends it again.
+	Reclaimed  string `json:"reclaimed,omitempty"`
+	ReclaimRaw string `json:"reclaimRaw,omitempty"`
+	// ReclaimDone is set once the reclaim mined and the pool took its
+	// output: a later reclaim of the envelope does nothing.
+	ReclaimDone bool `json:"reclaimDone,omitempty"`
 	// Swept is the sweep that retracts it.
 	Swept string `json:"swept,omitempty"`
 }
@@ -307,18 +420,32 @@ func Load(home, identity string) (*State, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("state %s: %w", p, err)
 	}
-	if s.Version != Version {
-		return nil, fmt.Errorf("state %s: version %d, this bbox reads %d", p, s.Version, Version)
+	switch s.Version {
+	case 1, 2:
+		s.Version = Version
+	case Version:
+	default:
+		return nil, fmt.Errorf("state %s: version %d, this bbox reads 1 to %d", p, s.Version, Version)
 	}
 	if identity != "" && s.Identity != identity {
 		return nil, fmt.Errorf("state %s: belongs to identity %s, not this home's %s", p, s.Identity, identity)
+	}
+	for hex, k := range s.Keys {
+		if k == nil || k.Identity != hex || k.Label == "" || k.Keys != nil || hex == s.Identity {
+			return nil, fmt.Errorf("state %s: key %s is not a context key's state", p, hex)
+		}
+		k.Version, k.root = Version, &s
 	}
 	s.path = p
 	return &s, nil
 }
 
-// Save writes the state atomically at mode 0600.
+// Save writes the state atomically at mode 0600. A key's state saves the
+// home's, which holds it.
 func (s *State) Save() error {
+	if s.root != nil {
+		return s.root.Save()
+	}
 	if s.beforeSave != nil {
 		s.beforeSave()
 	}
@@ -426,4 +553,85 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// OpenPayment is a payment a wallet of the home's own holds unsent: the
+// wallet's reference for the action, hex, and its txid.
+type OpenPayment struct {
+	Reference string `json:"reference"`
+	Txid      string `json:"txid,omitempty"`
+	// Accepted is set once the host answered for the payment (the answer,
+	// or a hold for confirmation): the host has it and may broadcast it at
+	// any time, now or when its payee settles, so it is only ever sent,
+	// never let go.
+	Accepted bool `json:"accepted,omitempty"`
+}
+
+// OpenPayment records a payment the wallet holds unsent (open), or closes
+// its record. It reports whether anything changed.
+func (s *State) OpenPayment(reference, txid string, open bool) bool {
+	i := slices.IndexFunc(s.OpenPayments, func(o OpenPayment) bool { return o.Reference == reference })
+	switch {
+	case open && i < 0:
+		s.OpenPayments = append(s.OpenPayments, OpenPayment{Reference: reference, Txid: txid})
+	case !open && i >= 0:
+		s.OpenPayments = slices.Delete(s.OpenPayments, i, i+1)
+	default:
+		return false
+	}
+	return true
+}
+
+// AcceptOpenPayment marks the open payment txid names as accepted by the
+// host. It reports whether anything changed.
+func (s *State) AcceptOpenPayment(txid string) bool {
+	for i := range s.OpenPayments {
+		if s.OpenPayments[i].Txid == txid && !s.OpenPayments[i].Accepted {
+			s.OpenPayments[i].Accepted = true
+			return true
+		}
+	}
+	return false
+}
+
+// Withdrawal is a withdrawal's record: the payment, the coins it spends,
+// and what the wallet needs to take it.
+type Withdrawal struct {
+	Txid      string `json:"txid"`
+	Wallet    string `json:"wallet"`
+	Recipient string `json:"recipientIdentityKey"`
+	Sender    string `json:"senderIdentityKey"`
+	Prefix    string `json:"derivationPrefix"`
+	Suffix    string `json:"derivationSuffix"`
+	Satoshis  uint64 `json:"satoshis"`
+	// Beef is the payment as Atomic BEEF, hex; its output 0 pays the
+	// wallet.
+	Beef string `json:"beef"`
+	// Coins are the pool coins it spends, and Change its output back to
+	// the home's fund key, if any.
+	Coins  []bwallet.Output `json:"coins"`
+	Change *bwallet.Output  `json:"change,omitempty"`
+	// Sent is set once the settlement leg took it, and Delivered once the
+	// wallet took it.
+	Sent      bool `json:"sent,omitempty"`
+	Delivered bool `json:"delivered,omitempty"`
+	// Refused is why the network refused it: it never mines, its coins
+	// are back in the pool, and it is not handed over.
+	Refused string `json:"refused,omitempty"`
+	// KeptOut are coins of a refused withdrawal the chain view could not
+	// say were unspent: out of the pool until a later withdraw -yes asks
+	// again and gives back each one it shows unspent.
+	KeptOut []bwallet.Output `json:"keptOut,omitempty"`
+	// At is when it was made, RFC 3339.
+	At string `json:"at"`
+}
+
+// WithdrawalByTxid is the withdrawal txid names, or nil.
+func (s *State) WithdrawalByTxid(txid string) *Withdrawal {
+	for i := range s.Withdrawals {
+		if s.Withdrawals[i].Txid == txid {
+			return &s.Withdrawals[i]
+		}
+	}
+	return nil
 }

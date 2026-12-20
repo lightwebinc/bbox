@@ -98,7 +98,7 @@ func (e *Engine) Retract(ctx context.Context, txid string, vouts []uint32, offic
 	if err != nil {
 		return nil, FeeError(fmt.Errorf("sweep fee: %w", err))
 	}
-	change, err := e.Signer.FundScript()
+	change, err := e.funder().FundScript()
 	if err != nil {
 		payer.GiveBack()
 		return nil, err
@@ -272,7 +272,7 @@ func (e *Engine) FinishSweep(ctx context.Context) error {
 			if err := e.sources(ctx, tx); err != nil {
 				return fmt.Errorf("sweep %s: %w (it is persisted; the next drop sends it again)", sw.Txid, err)
 			}
-			if err := e.Legs.Settler.Submit(ctx, tx); err != nil && !alreadyKnown(err) {
+			if err := e.Legs.Settler.Submit(ctx, tx); err != nil && !e.knownAfter(ctx, tx, err) {
 				if why := e.refusal(ctx, tx, err); why != "" {
 					return e.failSweep(ctx, sw, why)
 				}

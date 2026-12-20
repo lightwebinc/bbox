@@ -3,6 +3,140 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.12.0 - 2026-12-20
+
+### Upgrading
+
+- The home's state file is version 3 (it gains `withdrawals` and
+  `openPayments`). bbox 0.12 reads versions 1 to 3 and writes 3; bbox 0.11
+  refuses a version 3 file rather than drop a withdrawal's record of the
+  coins it spent, so do not go back to 0.11 with a home 0.12 has used.
+- A wallet home (`wallet = wire:<URL>`) holds an `identity.json` stub with
+  no key in it; bbox 0.11 and older refuse it rather than make a key of
+  their own for that home.
+
+### Added
+
+- `fund -pay SATS [-wallet URL]`: a BRC-100 wallet on this machine pays the
+  fund address (`createAction`) and the payment is imported as `fund -beef`
+  imports one; a payment not mined yet is held until it mines.
+- `withdraw [-sats N] [-yes]` pays the pool's free coin (mined, locked to
+  the fund key) back to that wallet as a BRC-29 payment to the wallet's own
+  identity key, and hands it over (`internalizeAction`). It previews
+  without `-yes`; it records the withdrawal before its coins leave the
+  pool and before it is sent (state `withdrawals`, and a copy in
+  `withdrawals/TXID.json`); the next `withdraw -yes` sends one a stopped run
+  left, one the network refuses gives its unspent coins back, and
+  `-redeliver TXID` hands one over again, only to the wallet it pays.
+- `wallet = wire:<URL>`: a home whose identity key stays in a BRC-100
+  wallet on a loopback URL (`http://` wallet wire, `json+http://` a desktop
+  wallet such as BSV Desktop). `init` writes no key and pins the wallet's
+  identity key in `keyholder.json`; a home of the other kind, or another
+  wallet, is refused. The coin pool stays in the home. Office and
+  relationship keys work as on an embedded home: derived through the
+  wallet's `createHmac`, held in memory for the command, never written.
+- On such a home `history` is paid by the wallet (bcommon `purse.External`):
+  the payment is recorded open before the host is handed it; one the host
+  accepted or the chain knows is only ever sent, one neither knows is let
+  go, and the next priced question settles what a stopped run left.
+- On such a home `internalize` hands a payment to the identity to the
+  wallet; a payment to a context key still goes to the pool.
+- Configuration keys `wallet` and `wallet_url`; `doctor` prints where the
+  key is held, the wallet payments go through, withdrawals not sent or not
+  taken, and payments a wallet holds unsent.
+- `init` on a wallet home prints the wallet's identity key and asks before
+  it pins it (trust on first use); `init -yes` pins without asking.
+- `fund -pay`, `withdraw` and a wallet-paid `history` check the wallet's
+  identity key against the home's pin and refuse another wallet;
+  `-wallet-any` goes ahead with a warning. A home with no pin says which
+  identity it uses.
+- `fund -pay` asks the wallet to pay before it takes the home lock, and
+  takes the lock only to import the payment; a run stopped after the wallet
+  paid is finished with `fund -txid TXID`. A payment of another amount is
+  kept, with a warning, and the command exits non-zero.
+- `withdraw` checks, on `-redeliver`, that the payment it hands over spends
+  the recorded coins and pays the recorded amount, from the home's record
+  or its notice file alike; a coin it refused to spend is listed by
+  `doctor` as KEPT OUT. Every coin's proof is checked against the header
+  source before it is spent; a header source that cannot answer stops the
+  withdrawal.
+
+### Changed
+
+- `payee settle` is refused on a home on a wallet of its own: it takes
+  payments into an embedded wallet's pool.
+
+## 0.11.0 - 2026-12-20
+
+### Upgrading
+
+- The home's state file is version 2 (it gains `keys`). bbox 0.11 reads a
+  version 1 file and writes version 2; bbox 0.10 refuses a version 2 file
+  rather than drop the keys it does not know, so do not go back to 0.10
+  with a home 0.11 has used.
+- `send` writes from a key kept for each recipient by default. A sender
+  whose recipients pinned its identity key sets `send_from = identity`
+  (or `send -identity`) to keep writing from it.
+
+### Added
+
+- Context keys, made by the home's wallet with bcommon `contextkey`, none
+  of them written to the home (spec section 6.5):
+  - an office's key (`bbox/office/<office>`): `office new` makes it and
+    prints it with the `OFFICE/KEY` a sender gives `send` and the
+    `bfinger link add contact bbox:OFFICE/KEY` line; the home reads and
+    acknowledges as it in that office. `office list` prints each office's
+    key.
+  - a key per recipient (`bbox/from/<recipient>`): every envelope to one
+    recipient is from it, not from the identity key, and replies come to
+    it. Every key's funding trees are paid by the home's one fund key, so
+    two recipients who compare can still tell they hear from one sender
+    (docs/limits.md).
+  Each key spends funding trees of its own and pays their fees from the
+  home's one pool, with change back to it.
+- `send` takes its recipient as `OFFICE/KEY` too.
+- `keys` prints every key the home acts under and its label.
+- `read -raw TXID` writes the exact bytes of one message's body, to a file,
+  a pipe or the null device (it refuses a terminal).
+- `list` and `read` read as every key the home holds that a message may be
+  to (its identity, the office's key, each recipient's key); `-to KEY` reads
+  as one. `ack` acknowledges as the key an envelope was read as, and `drop`
+  sweeps with the key whose tree it is. A command finishes work an earlier
+  one left under any key first.
+- Each office and each recipient key is queued for the principal's sealed
+  index (bcommon `principal`; borg's `index` verbs commit it). Every
+  command that spends queues a key that is missing, and `doctor` flags a
+  key that is only queued or not queued.
+- A payment to a context key is internalized as that key, into the one
+  pool (bcommon `bwallet.FromKey`).
+- `reclaim`: a payment the recipient did not take is spent back to the
+  home an hour after its envelope expired, when the chain view shows its
+  coins unspent and does not know it, and its held change is released
+  (spec section 10). Two independent chain views must agree (`chain` and
+  the new `reclaim_chain`, or `-reclaim-chain`, on another host and port
+  than `chain`); `-one-source` relies on one, with a warning. The envelope's record keeps the payment and its
+  coins for this.
+- Configuration key `send_from` (`relationship` or `identity`).
+
+### Changed
+
+- A submission the leg refuses counts as already known only when the chain
+  view says it knows the transaction, or the leg says "already in
+  mempool", "already known" or "txn-already"; any other "already" was
+  taken for known before.
+- `read` marks every cut it makes: a line wider than 512 columns, or a
+  message past 200 lines, ends with a marker naming `read -raw`. It cut
+  such a line silently before, so a long base64 line read as whole was
+  wrong data.
+- `ack TXID` refuses an envelope whose payment is not taken, as `ack -all`
+  leaves it out; `ack -force` acknowledges it.
+- `list` and `read` with no `-office` read each key kept for a recipient
+  in every office the home wrote in under it, where a reply to it comes.
+- `fund -txid`, and `fund -beef` when `chain` is set, leave out an output
+  the chain view shows spent, which every later spend of it would fail on.
+- bcommon v0.59.0 (was v0.51.0), Go and the TypeScript host module alike.
+  No change to what bbox accepts, sends or stores on a host.
+
 ## 0.10.1 - 2026-12-16
 
 ### Fixed

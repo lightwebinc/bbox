@@ -26,9 +26,11 @@ import (
 
 	"github.com/lightwebinc/bcommon/acceptance"
 	"github.com/lightwebinc/bcommon/feepolicy"
+	"github.com/lightwebinc/bcommon/jsonwallet"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/publish"
+	"github.com/lightwebinc/bcommon/wirewallet"
 
 	"github.com/lightwebinc/bbox/boxrec"
 	"github.com/lightwebinc/bbox/internal/limits"
@@ -58,6 +60,23 @@ type Config struct {
 	// asset:<node URL>, or a list of them. Empty is woc:<Network> on main
 	// and test (ChainSpec).
 	Chain string
+	// SendFrom is the key send writes from: SendFromRelationship (the
+	// default), a key kept for each recipient, or SendFromIdentity, the
+	// home's identity key.
+	SendFrom string
+	// Wallet is where the home's identity key is held: "embedded" (the
+	// default, identity.json in the home) or wire:<URL>, a BRC-100 wallet
+	// at a loopback URL: http for the wallet wire, json+http for a desktop
+	// wallet's JSON interface. The coin pool stays in the home either way.
+	Wallet string
+	// WalletURL is the BRC-100 wallet fund -pay pays from and withdraw pays
+	// back to, at a loopback URL (http or json+http). Empty is the wallet
+	// Wallet names, for a home on one.
+	WalletURL string
+	// ReclaimChain is a second chain view, independent of Chain, that
+	// must agree before reclaim spends a payment's coins back (nodeapi
+	// ParseChain form).
+	ReclaimChain string
 	// Box is the box an envelope goes to when send names none, and the
 	// box list and read ask about when they name none; empty asks about
 	// every box.
@@ -274,10 +293,44 @@ func Defaults() Config {
 	}
 }
 
+// WalletEmbedded is the wallet key's default: the home's own identity file.
+const WalletEmbedded = "embedded"
+
+// checkWalletURL holds a wallet URL to loopback: http (the wallet wire) or
+// json+http (a desktop wallet's JSON interface).
+func checkWalletURL(url string) error {
+	return wirewallet.CheckURL(strings.TrimPrefix(url, jsonwallet.Scheme))
+}
+
+// WireURL is the URL of the wallet that holds the home's key, or "" for an
+// embedded home.
+func (c Config) WireURL() string {
+	url, ok := strings.CutPrefix(c.Wallet, "wire:")
+	if !ok {
+		return ""
+	}
+	return url
+}
+
+// PayURL is the wallet fund -pay and withdraw use: wallet_url, else the
+// wallet that holds the home's key.
+func (c Config) PayURL() string {
+	if c.WalletURL != "" {
+		return c.WalletURL
+	}
+	return c.WireURL()
+}
+
+// The values of send_from.
+const (
+	SendFromRelationship = "relationship"
+	SendFromIdentity     = "identity"
+)
+
 // Keys is the file grammar's key list, in lexicographic order. A key not in
 // it is an error: a misspelt key that was silently ignored would leave a
 // setting at its default with no sign that the file was ever read.
-var Keys = []string{"accept_payer_limit", "accept_threshold_sats", "accept_total_limit", "accept_watch", "accept_window", "arcade_key", "asset", "box", "chain", "facade", "fee_dust", "fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "fund_mined_only", "header_token", "header_url", "history_host", "home", "host_id", "hosts", "mode", "network", "object_bound", "office", "originator", "quorum", "rpc", "rpc_pass", "rpc_user", "settle", "timeout", "tree_count", "woc_key", "woc_rate"}
+var Keys = []string{"accept_payer_limit", "accept_threshold_sats", "accept_total_limit", "accept_watch", "accept_window", "arcade_key", "asset", "box", "chain", "facade", "fee_dust", "fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "fund_mined_only", "header_token", "header_url", "history_host", "home", "host_id", "hosts", "mode", "network", "object_bound", "office", "originator", "quorum", "reclaim_chain", "rpc", "rpc_pass", "rpc_user", "send_from", "settle", "timeout", "tree_count", "wallet", "wallet_url", "woc_key", "woc_rate"}
 
 // ErrUnknownKey reports a key the grammar does not define.
 var ErrUnknownKey = errors.New("config: unknown key")
@@ -479,6 +532,13 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 			c.FundMinedOnly = b
 		case "header_token":
 			c.HeaderToken = v
+		case "reclaim_chain":
+			c.ReclaimChain = v
+		case "send_from":
+			if v != SendFromRelationship && v != SendFromIdentity {
+				return c, fmt.Errorf("config: send_from must be %s or %s, got %q", SendFromRelationship, SendFromIdentity, v)
+			}
+			c.SendFrom = v
 		case "box":
 			if v != "" && boxrec.CheckBox(v) != nil {
 				return c, fmt.Errorf("config: box %q breaks the box name grammar (1 to 50 lowercase letters, digits and single underscores, starting with a letter)", v)
@@ -552,6 +612,24 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 				return c, fmt.Errorf("config: timeout %s is outside the limits of %s to %s (docs/limits.md)", d, limits.MinTimeout, limits.MaxTimeout)
 			}
 			c.Timeout = d
+		case "wallet":
+			if v != "" && v != WalletEmbedded {
+				url, ok := strings.CutPrefix(v, "wire:")
+				if !ok {
+					return c, fmt.Errorf("config: wallet must be embedded or wire:<URL>, got %q", v)
+				}
+				if err := checkWalletURL(url); err != nil {
+					return c, fmt.Errorf("config: wallet %q: %w", v, err)
+				}
+			}
+			c.Wallet = v
+		case "wallet_url":
+			if v != "" {
+				if err := checkWalletURL(v); err != nil {
+					return c, fmt.Errorf("config: wallet_url %q: %w", v, err)
+				}
+			}
+			c.WalletURL = v
 		case "woc_key":
 			c.WoCKey = v
 		case "woc_rate":

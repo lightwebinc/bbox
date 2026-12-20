@@ -84,6 +84,17 @@ type Options struct {
 	// a carrier by lookup for it to count as published; zero is all of
 	// them. A sweep always needs every host.
 	PlaneNeed int
+	// Funder is the home's own identity, the key the pool's coins are
+	// locked to: it pays every fee input and takes every change output
+	// back into the pool. A publisher under a context key (an office's,
+	// or a relationship's) signs its records, trees and sweeps with that
+	// key and pays from the home's pool through Funder. Nil is the
+	// publisher's own signer: the home's identity publishing.
+	Funder *bwallet.Signer
+	// KeyFor gives the signer of an identity the home holds, for a pool
+	// coin locked to a key derived from one (a payment a context key
+	// received). Nil knows only Funder and the signer.
+	KeyFor func(identity string) (*bwallet.Signer, error)
 }
 
 // Legs are the endpoints a publisher talks to. Objects go to exactly one of
@@ -154,22 +165,40 @@ func New(st *state.State, signer *bwallet.Signer, pool *bwallet.Pool, legs Legs,
 		return carrier.FundingLock(ctx, signer, signer.Originator, Params)
 	}
 	e.trees = &producer.Trees{Payer: e.payer, State: treeState{e}, Identity: signer.IdentityHex(),
-		Count: o.TreeCount, Sats: o.TreeSats, Funder: "pool", Lock: lock, Change: signer.FundScript,
+		Count: o.TreeCount, Sats: o.TreeSats, Funder: "pool", Lock: lock, Change: e.funder().FundScript,
 		Facade: unicast.Kept(), Topic: "tm_bbox_kept", Ahead: o.Ahead, Prepare: e.prepareTree}
 	return e, nil
 }
 
 // NewPayer is a Payer over the engine's pool and legs.
 func (e *Engine) NewPayer() *producer.Payer {
+	f := e.funder()
+	keys := map[string]*bwallet.Signer{f.IdentityHex(): f, e.Signer.IdentityHex(): e.Signer}
 	p := &producer.Payer{
-		Pool: e.Pool, Keys: map[string]*bwallet.Signer{e.Signer.IdentityHex(): e.Signer},
+		Pool: e.Pool, Keys: keys,
 		Kept: e.kept, Settler: e.Legs.Settler, Chain: e.Legs.Chain, Fees: e.Opts.Fees,
 		Timeout: e.Opts.Wait, Poll: e.Opts.Poll, Note: e.libraryNote,
+	}
+	if e.Opts.KeyFor != nil {
+		p.KeyFor = func(id string) (*bwallet.Signer, error) {
+			if k, ok := keys[id]; ok {
+				return k, nil
+			}
+			return e.Opts.KeyFor(id)
+		}
 	}
 	if e.payer != nil {
 		p.Tip = e.payer.Tip
 	}
 	return p
+}
+
+// funder is the key the pool's coins are locked to and change is paid to.
+func (e *Engine) funder() *bwallet.Signer {
+	if e.Opts.Funder != nil {
+		return e.Opts.Funder
+	}
+	return e.Signer
 }
 
 // libraryNote passes the library's lines on, except the one that reports a
@@ -570,6 +599,7 @@ func (e *Engine) Envelope(ctx context.Context, l Letter) (sent *state.Sent, err 
 		Expires: l.Expires, Tree: tree.TxID().String(), Vout: vout}
 	if l.Pay != nil {
 		s.Paid, s.PaymentTxid = l.Pay.Sats, l.Pay.Tx.TxID().String()
+		s.PaymentRaw, s.PaymentCoins = l.Pay.Tx.Hex(), append([]bwallet.Output(nil), l.Pay.coins...)
 	}
 	p := state.Pending{Kind: state.KindEnvelope, Office: l.Office, Txid: txid, Beef: hex.EncodeToString(beef),
 		To: s.To, Box: l.Box, Created: l.Created}
@@ -654,7 +684,7 @@ func (e *Engine) Payment(ctx context.Context, toHex string, sats uint64) (*Pay, 
 	if err != nil {
 		return nil, FeeError(fmt.Errorf("payment: %w", err))
 	}
-	change, err := e.Signer.FundScript()
+	change, err := e.funder().FundScript()
 	if err != nil {
 		payer.GiveBack()
 		return nil, err
@@ -677,7 +707,11 @@ func (e *Engine) Payment(ctx context.Context, toHex string, sats uint64) (*Pay, 
 	m.Set("beef", base64.StdEncoding.EncodeToString(beef))
 	m.Set("derivationPrefix", prefix)
 	m.Set("outputs", []any{out})
-	return &Pay{Member: m, Tx: tx, Sats: sats, payer: payer}, nil
+	var coins []bwallet.Output
+	if c, ok := payer.Reserved(fee); ok {
+		coins = append(coins, c)
+	}
+	return &Pay{Member: m, Tx: tx, Sats: sats, payer: payer, coins: coins}, nil
 }
 
 // Pay is a payment built for an envelope and not yet sent: its fee coin is
@@ -689,6 +723,9 @@ type Pay struct {
 	Tx     *transaction.Transaction
 	Sats   uint64
 	payer  *producer.Payer
+	// coins are the pool coins the payment spends, kept with the envelope
+	// so its sender can reclaim them (Reclaim).
+	coins []bwallet.Output
 }
 
 // Abort gives the payment's fee coin back to the pool.
@@ -934,8 +971,22 @@ func short(txid string) string {
 	return txid
 }
 
-// alreadyKnown reports a node's answer for a transaction it already holds.
+// alreadyKnown reports a node's answer for a transaction it already holds:
+// only the answers that say so, never any error that says "already".
 func alreadyKnown(err error) bool {
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "already")
+	return strings.Contains(s, "already in mempool") || strings.Contains(s, "already known") ||
+		strings.Contains(s, "txn-already")
+}
+
+// knownAfter reports whether a submission that failed with err was of a
+// transaction the network already holds: the chain view, when it can say,
+// decides; otherwise only a leg's answer that names it known.
+func (e *Engine) knownAfter(ctx context.Context, tx *transaction.Transaction, err error) bool {
+	if ks, ok := e.Legs.Chain.(nodeapi.KnownSource); ok {
+		if known, kerr := ks.Known(ctx, tx.TxID().String()); kerr == nil {
+			return known
+		}
+	}
+	return alreadyKnown(err)
 }

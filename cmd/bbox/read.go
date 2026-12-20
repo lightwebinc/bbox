@@ -9,11 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	clients "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -199,37 +201,69 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 	} else if len(pos) > 0 {
 		return usage("list takes no arguments")
 	}
-	var me []byte
+	// The keys of this home, read from its state, not derived: list needs
+	// neither the lock nor the wallet's HMAC.
+	var mine []readAs
 	if e, err := g.openWallet(); err == nil {
-		me = e.Signer().Identity.Compressed()
+		mine = []readAs{{key: e.Signer().IdentityHex()}}
+		if st, err := send.LoadState(g.cfg.Home, e.Signer().IdentityHex()); err == nil {
+			off := *vf.office
+			if off == "" {
+				off = g.cfg.Office
+			}
+			mine = readKeys(st, off, "", *vf.office == "")
+		}
 	}
-	v, err := g.resolve(vf, me)
-	if err != nil {
-		return err
+	if *vf.to != "" || len(mine) == 0 {
+		mine = []readAs{{}}
 	}
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
-	l, problem := g.listing(ctx, rd, v)
-	if l == nil {
-		return problem
-	}
-	for _, it := range l.Items {
-		e := it.Envelope()
-		line := fmt.Sprintf("%s  %s  from %s  box %s  %dB", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From),
-			field(e.Box), len(e.Content))
-		if e.Expires > 0 {
-			line += "  expires " + boxrec.RFC3339(e.Expires)
+	var problem error
+	for _, ra := range mine {
+		var me []byte
+		if ra.key != "" {
+			me, _ = hex.DecodeString(ra.key)
 		}
-		if hs := hostsOf(l, it.Txid, len(rd.Hosts)); hs != "" {
-			line += "  [" + hs + "]"
+		v, err := g.resolve(vf, me)
+		if err != nil {
+			return err
 		}
-		_, _ = fmt.Fprintln(g.stdout, line)
-	}
-	g.say("%d envelope(s) in the %s of %s, %d of %d host(s) answering", len(l.Items), v, field(v.office), l.Answered(), len(l.Answers))
-	if *fill && len(l.Missing()) > 0 {
-		return g.fill(ctx, rd, l, v, problem)
+		if ra.office != "" {
+			v.office = ra.office
+		}
+		l, p := g.listing(ctx, rd, v)
+		if l == nil {
+			return p
+		}
+		for _, it := range l.Items {
+			e := it.Envelope()
+			line := fmt.Sprintf("%s  %s  from %s  box %s  %dB", boxrec.RFC3339(e.Created), it.Txid, hex.EncodeToString(e.From),
+				field(e.Box), len(e.Content))
+			if len(mine) > 1 {
+				line += "  to " + hex.EncodeToString(e.To)
+			}
+			if e.Expires > 0 {
+				line += "  expires " + boxrec.RFC3339(e.Expires)
+			}
+			if hs := hostsOf(l, it.Txid, len(rd.Hosts)); hs != "" {
+				line += "  [" + hs + "]"
+			}
+			_, _ = fmt.Fprintln(g.stdout, line)
+		}
+		to := ""
+		if len(mine) > 1 {
+			to = " to " + hex.EncodeToString(v.to)
+		}
+		g.say("%d envelope(s) in the %s of %s%s, %d of %d host(s) answering", len(l.Items), v, field(v.office), to, l.Answered(), len(l.Answers))
+		if *fill && len(l.Missing()) > 0 {
+			p = g.fill(ctx, rd, l, v, p)
+		}
+		if problem == nil {
+			problem = p
+		}
 	}
 	return problem
 }
@@ -271,6 +305,7 @@ func (g *global) fill(ctx context.Context, rd *reader.Client, l *reader.Listing,
 }
 
 const readHelp = `usage: bbox read [txid...] [-box BOX | -from KEY] [-office OFFICE]
+       bbox read -raw TXID > FILE
 
 Read envelopes to this identity: every open envelope in the view, or the
 ones named. Each is checked as list checks it, then decrypted and checked
@@ -279,12 +314,16 @@ cannot be decrypted is shown as UNDECRYPTABLE, never as empty; a payment
 inside is checked (its shape, its timing, its outputs, its proof against
 the headers) and shown as acceptable or refused, and is taken into the
 wallet only by bbox internalize. Every field written by someone else is
-filtered before it reaches the terminal. What is read is recorded in the
-home, for ack and internalize.`
+filtered before it reaches the terminal, and bounded: a line wider than
+512 columns, or a message past 200 lines, is cut, and the cut is marked.
+-raw writes the exact bytes of one message's body and nothing else, for a
+file or a pipe (never a terminal). What is read is recorded in the home,
+for ack and internalize.`
 
 func cmdRead(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("read", readHelp)
 	vf := g.viewFlags(fs)
+	raw := fs.Bool("raw", false, "write the exact bytes of one message's body, and nothing else")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -294,56 +333,94 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 			return usage("%v", err)
 		}
 	}
+	if *raw {
+		if len(pos) != 1 {
+			return usage("read -raw takes exactly one txid")
+		}
+		if isTerminal(g.stdout) {
+			return usage("read -raw writes the message's bytes unfiltered: redirect it to a file or a pipe, not a terminal")
+		}
+	}
 	h, err := g.openHome()
 	if err != nil {
 		return err
 	}
 	defer h.close()
-	me := h.e.Signer().Identity.Compressed()
-	if *vf.to != "" {
-		return usage("read decrypts with this home's key; -to is for list")
+	off := *vf.office
+	if off == "" {
+		off = g.cfg.Office
 	}
-	v, err := g.resolve(vf, me)
-	if err != nil {
-		return err
-	}
+	keys := readKeys(h.root, off, *vf.to, *vf.office == "")
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
-	l, problem := g.listing(ctx, rd, v)
-	if l == nil {
-		return problem
-	}
-	items := l.Items
-	if len(pos) > 0 {
-		items = nil
-		for _, id := range pos {
-			it := l.Find(id)
-			if it == nil && l.Refused(id) {
-				return incomplete("%s: the hosts answered it, each answer named above, and none verifies against the header source %s: nothing is shown, and it is not absent. Ask other hosts, or check the header source (bbox doctor)", id, g.cfg.Headers())
+	var problem, bad error
+	seen := map[string]bool{}
+	for _, ra := range keys {
+		p, err := g.holding(ctx, h, ra.key)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return usage("read decrypts with a key this home holds, and -to names none (bbox keys lists them); -to another key is for list")
+		}
+		h.act(p)
+		v, err := g.resolve(vf, p.signer.Identity.Compressed())
+		if err != nil {
+			return err
+		}
+		if ra.office != "" {
+			v.office = ra.office
+		}
+		l, lp := g.listing(ctx, rd, v)
+		if l == nil {
+			return lp
+		}
+		if problem == nil {
+			problem = lp
+		}
+		items := l.Items
+		if len(pos) > 0 {
+			items = nil
+			for _, id := range pos {
+				if it := l.Find(id); it != nil {
+					items = append(items, it)
+					seen[id] = true
+				} else if l.Refused(id) {
+					return incomplete("%s: the hosts answered it, each answer named above, and none verifies against the header source %s: nothing is shown, and it is not absent. Ask other hosts, or check the header source (bbox doctor)", id, g.cfg.Headers())
+				}
 			}
-			if it == nil {
-				return incomplete("no host answers %s in the %s: an envelope that is acknowledged, expired, retracted or never sent is not answered by a free question (bbox history asks for what a host keeps)", id, v)
+		}
+		for _, it := range items {
+			m := reader.Open(ctx, p.signer.Interface, g.cfg.Originator, it, rd.Headers, time.Now())
+			switch {
+			case !*raw:
+				g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
+			case m.Err != nil:
+				g.say("%s: the message is refused (%s): %v", it.Txid, boxrec.Reason(m.Err), m.Err)
+			case m.Plain.Body != nil:
+				if _, err := io.WriteString(g.stdout, *m.Plain.Body); err != nil {
+					return err
+				}
 			}
-			items = append(items, it)
+			if m.Err != nil {
+				bad = refused("a message was refused by the recipient's checks")
+			}
+			e := it.Envelope()
+			rec := state.Received{Txid: it.Txid, Office: e.Office, From: hex.EncodeToString(e.From), Box: e.Box, Created: e.Created, Expires: e.Expires}
+			if m.Payment != nil {
+				rec.Paid, rec.Beef = m.Paid(), hex.EncodeToString(it.Beef)
+			}
+			p.st.Remember(rec)
 		}
 	}
-	var bad error
-	for _, it := range items {
-		m := reader.Open(ctx, h.e, g.cfg.Originator, it, rd.Headers, time.Now())
-		g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
-		if m.Err != nil {
-			bad = refused("a message was refused by the recipient's checks")
+	for _, id := range pos {
+		if !seen[id] {
+			return incomplete("no host answers %s to a key of this home: an envelope that is acknowledged, expired, retracted or never sent is not answered by a free question (bbox history asks for what a host keeps)", id)
 		}
-		e := it.Envelope()
-		rec := state.Received{Txid: it.Txid, Office: e.Office, From: hex.EncodeToString(e.From), Box: e.Box, Created: e.Created, Expires: e.Expires}
-		if m.Payment != nil {
-			rec.Paid, rec.Beef = m.Paid(), hex.EncodeToString(it.Beef)
-		}
-		h.st.Remember(rec)
 	}
-	if err := h.st.Save(); err != nil {
+	if err := h.root.Save(); err != nil {
 		return err
 	}
 	if bad != nil {
@@ -393,7 +470,7 @@ func (g *global) printMessage(m *reader.Message, hosts string) {
 	}
 	_, _ = fmt.Fprintln(out)
 	if m.Plain.Body != nil {
-		body := termsafe.Text(*m.Plain.Body)
+		body := boundedBody(*m.Plain.Body, m.Item.Txid)
 		_, _ = fmt.Fprint(out, body)
 		if !strings.HasSuffix(body, "\n") {
 			_, _ = fmt.Fprintln(out)
@@ -405,7 +482,10 @@ func (g *global) printMessage(m *reader.Message, hosts string) {
 // purse is the home's wallet with the pool's payer, the settlement leg and
 // the header source: what internalize, history and payee settle pay and
 // take through.
-func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracker, maxPay uint64) (*purse.Purse, error) {
+//
+// w is the wallet a payment is taken as: the home's (h.e), or a context
+// key's over the same pool.
+func (g *global) purse(ctx context.Context, h *home, w *bwallet.Embedded, hc chaintracker.ChainTracker, maxPay uint64) (*purse.Purse, error) {
 	chain, err := g.chain(hc)
 	if err != nil {
 		return nil, err
@@ -423,17 +503,17 @@ func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracke
 		return nil, fmt.Errorf("chain tip: %w", err)
 	}
 	send.CollectChange(ctx, h.e.Pool, chain)
-	if h.st.KeepPayments(h.e.Pool.UnprovenTxids()) {
-		if err := h.st.Save(); err != nil {
+	if h.root.KeepPayments(h.e.Pool.UnprovenTxids()) {
+		if err := h.root.Save(); err != nil {
 			return nil, err
 		}
 	}
 	s := h.e.Signer()
 	newPayer := func() *producer.Payer {
 		return &producer.Payer{Pool: h.e.Pool, Tip: tip, Keys: map[string]*bwallet.Signer{s.IdentityHex(): s},
-			Settler: settler, Chain: chain, Fees: fees, Poll: poll, Note: g.say}
+			KeyFor: g.keyFor(ctx, h), Settler: settler, Chain: chain, Fees: fees, Poll: poll, Note: g.say}
 	}
-	return &purse.Purse{Embedded: h.e, NewPayer: newPayer, Fees: fees, MaxPay: maxPay,
+	return &purse.Purse{Embedded: w, NewPayer: newPayer, Fees: fees, MaxPay: maxPay,
 		Settler: settler, Chain: chain, Headers: hc, Wait: 10 * time.Minute, Poll: poll}, nil
 }
 
@@ -472,11 +552,30 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		return err
 	}
 	defer h.close()
+	// The envelope was read as one of the home's keys, and its payment is
+	// to that key.
+	p0 := h.self()
+	if *vf.to != "" && *vf.to != h.root.Identity {
+		if p0, err = g.holding(ctx, h, *vf.to); err != nil {
+			return err
+		} else if p0 == nil {
+			return usage("internalize takes a payment to a key this home holds, and -to names none (bbox keys lists them)")
+		}
+	}
+	for _, st := range h.root.All()[1:] {
+		if st.ReceivedByTxid(pos[0]) != nil {
+			if p0, err = g.derive(ctx, h, st.Label); err != nil {
+				return err
+			}
+		}
+	}
+	me := p0.signer.Identity.Compressed()
+	h.act(p0)
 	if r := h.st.ReceivedByTxid(pos[0]); r != nil && r.Internalized != "" {
 		_, _ = fmt.Fprintf(g.stdout, "the payment of %s is internalized already: %s\n", pos[0], r.Internalized)
 		return nil
 	}
-	v, err := g.resolve(vf, h.e.Signer().Identity.Compressed())
+	v, err := g.resolve(vf, me)
 	if err != nil {
 		return err
 	}
@@ -503,12 +602,12 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		if err != nil {
 			return err
 		}
-		if it, err = rd.Verify(ctx, raw, kept.Office, boxrec.TxEnvelope, h.e.Signer().Identity.Compressed()); err != nil {
+		if it, err = rd.Verify(ctx, raw, kept.Office, boxrec.TxEnvelope, me); err != nil {
 			return refused("%s: the carrier kept when it was read does not verify now (%s): %v", pos[0], boxrec.Reason(err), err)
 		}
 		g.say("%s: no host answers it now; using the carrier kept when it was read", pos[0])
 	}
-	m := reader.Open(ctx, h.e, g.cfg.Originator, it, rd.Headers, time.Now())
+	m := reader.Open(ctx, p0.signer.Interface, g.cfg.Originator, it, rd.Headers, time.Now())
 	switch {
 	case m.Err != nil:
 		return refused("%s: the message is refused (%s): %v", pos[0], boxrec.Reason(m.Err), m.Err)
@@ -518,15 +617,22 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		return refused("%s: the payment is refused (%s): %v", pos[0], boxrec.Reason(m.PayErr), m.PayErr)
 	}
 	e := it.Envelope()
-	p, err := g.purse(ctx, h, rd.Headers, 0)
-	if err != nil {
-		return err
-	}
 	ia, err := m.Internalize("bbox payment received", []string{"bbox", "payment"})
 	if err != nil {
 		return refused("%v", err)
 	}
 	rec := h.st.Remember(state.Received{Txid: it.Txid, Office: e.Office, From: hex.EncodeToString(e.From), Box: e.Box, Created: e.Created, Expires: e.Expires, Paid: m.Paid()})
+	if p0.e == nil {
+		// The home's identity key is in a wallet of its own: the payment
+		// is the wallet's to take (BRC-100 internalizeAction), which
+		// verifies it, broadcasts it and keeps it. The pool is not
+		// involved.
+		return g.internalizeToWallet(ctx, h, p0, noAck, rec, ia, m.Payment, m.Paid(), hex.EncodeToString(e.From), e.Office, it)
+	}
+	p, err := g.purse(ctx, h, p0.e, rd.Headers, 0)
+	if err != nil {
+		return err
+	}
 	if rec.Accepted == "" {
 		v, err := g.acceptPayment(ctx, p, rd.Headers, m.Payment, hex.EncodeToString(e.From), ia)
 		if err != nil {
@@ -563,6 +669,54 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 	_, _ = fmt.Fprintf(g.stdout, "internalized %d sat from %s: payment %s, pool %d output(s), %d sat\n",
 		m.Paid(), hex.EncodeToString(e.From), rec.Internalized, h.e.Pool.Count(), h.e.Pool.Balance())
 	return g.ackInternalized(ctx, h, *noAck, rec, e.Office, it.Txid)
+}
+
+// internalizeToWallet hands a payment to the home's identity key to the
+// wallet that holds that key, and acknowledges the envelope. A wallet that
+// refuses it because its inputs are spent reports it as reclaimed.
+func (g *global) internalizeToWallet(ctx context.Context, h *home, p0 *persona, noAck *bool, rec *state.Received, ia wallet.InternalizeActionArgs,
+	payment *transaction.Transaction, paid uint64, from, office string, it *reader.Item) error {
+	g.say("handing the payment of %s to the wallet at %s (it may ask you to approve)", it.Txid, h.e.Wire)
+	res, err := p0.signer.InternalizeAction(ctx, ia, g.cfg.Originator)
+	if err != nil {
+		// The wallet's refusal carries no type: the chain view, not the
+		// wallet's words, says whether the sender spent the inputs.
+		if by := g.spentElsewhere(ctx, payment); by != "" {
+			return refused("%s: the wallet refused the payment (%v), and the chain view shows an input spent by %s: the payment is reclaimed or double-spent", it.Txid, err, by)
+		}
+		return fmt.Errorf("%s: the wallet at %s did not take the payment: %w (nothing is recorded; internalize it again)", it.Txid, h.e.Wire, err)
+	}
+	if res != nil && !res.Accepted {
+		return refused("%s: the wallet at %s did not accept the payment", it.Txid, h.e.Wire)
+	}
+	rec.Internalized, rec.Beef = payment.TxID().String(), ""
+	if err := h.st.Save(); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(g.stdout, "internalized %d sat from %s: payment %s, taken by the wallet at %s\n", paid, from, rec.Internalized, h.e.Wire)
+	return g.ackInternalized(ctx, h, *noAck, rec, office, it.Txid)
+}
+
+// spentElsewhere names a transaction other than tx the chain view shows
+// spending one of tx's inputs, or "" when it shows none or cannot say.
+func (g *global) spentElsewhere(ctx context.Context, tx *transaction.Transaction) string {
+	hc, err := g.headerClient()
+	if err != nil {
+		return ""
+	}
+	c, err := g.chain(hc)
+	if err != nil {
+		return ""
+	}
+	for _, in := range tx.Inputs {
+		if in.SourceTXID == nil {
+			continue
+		}
+		if by, err := c.Spender(ctx, in.SourceTXID.String(), in.SourceTxOutIndex); err == nil && by != "" && by != tx.TxID().String() {
+			return by
+		}
+	}
+	return ""
 }
 
 // acceptPayment holds a payment to bcommon's acceptance rule before it is
@@ -661,20 +815,16 @@ func recordPayment(h *home, tx *transaction.Transaction) error {
 	if err != nil {
 		return err
 	}
-	h.st.Payments = append(h.st.Payments, state.Payment{Txid: tx.TxID().String(), Beef: hex.EncodeToString(beef)})
-	return h.st.Save()
+	h.root.Payments = append(h.root.Payments, state.Payment{Txid: tx.TxID().String(), Beef: hex.EncodeToString(beef)})
+	return h.root.Save()
 }
 
-// broadcastPayment hands a payment this home made, and a host did not
-// answer for, to the settlement leg: it is this home's own transaction, and
-// once it mines its change is an ordinary coin whether or not the host's
-// payee ever settles it. A leg that does not take it changes nothing: the
-// payee can broadcast the same bytes.
-func (g *global) broadcastPayment(ctx context.Context, p *purse.Purse, tx *transaction.Transaction) {
-	if p.Settler == nil {
-		return
-	}
-	if err := p.Settler.Submit(ctx, tx); err != nil && !strings.Contains(strings.ToLower(err.Error()), "already") {
+// sendPayment hands a payment this home made to the network: it is this
+// home's own transaction, and once it mines its change is an ordinary coin
+// whenever the payee settles. A send that fails changes nothing: the payee
+// broadcasts the same bytes.
+func (g *global) sendPayment(ctx context.Context, way *payWay, tx *transaction.Transaction) {
+	if err := way.send(ctx, tx); err != nil {
 		g.say("payment %s: not broadcast from here (%s); the payee broadcasts it when it settles", tx.TxID().String(), firstLine(err.Error()))
 	}
 }
@@ -688,11 +838,12 @@ var errPaidOnce = errors.New("one question is paid for once")
 // signed payment each time, and each is a transaction it can broadcast.
 // One question is one payment. And the SDK sends a payment as soon as the
 // wallet returns it, so the wallet is where it must be recorded: once the
-// action returns, the payment is made, its coin spent and its change in the
-// pool, whatever the host then answers.
+// action returns, the payment is made, whatever the host then answers.
 type oncePurse struct {
-	*purse.Purse
-	record func(tx *transaction.Transaction) error
+	purse.Wallet
+	// keep makes the payment the wallet answered this home's: recorded
+	// before it is returned to the SDK, which sends it.
+	keep func(res *wallet.CreateActionResult) (*transaction.Transaction, error)
 	// tx is the payment made, and sats what it pays the host.
 	tx   *transaction.Transaction
 	sats uint64
@@ -704,16 +855,13 @@ func (o *oncePurse) CreateAction(ctx context.Context, args wallet.CreateActionAr
 	if o.tx != nil {
 		return nil, errPaidOnce
 	}
-	res, err := o.Purse.CreateAction(ctx, args, originator)
+	res, err := o.Wallet.CreateAction(ctx, args, originator)
 	if err != nil {
 		return nil, err
 	}
-	tx := o.Settle()
-	if tx == nil {
-		return nil, errors.New("the wallet made no payment")
-	}
-	if err := o.record(tx); err != nil {
-		return nil, fmt.Errorf("the payment %s could not be recorded in the home, and is not sent: %w", tx.TxID(), err)
+	tx, err := o.keep(res)
+	if err != nil {
+		return nil, err
 	}
 	o.tx, o.sats = tx, args.Outputs[0].Satoshis
 	return res, nil
@@ -772,21 +920,12 @@ func (g *global) askLimited(ctx context.Context, paid func() bool, watch *limitW
 // returns what was paid, answered or not: a payment that left this process
 // is made.
 func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker, base string, q map[string]string, maxSats uint64) ([]lookup.Output, uint64, error) {
-	p, err := g.purse(ctx, h, hc, maxSats)
+	way, err := g.payWay(ctx, h, hc, maxSats)
 	if err != nil {
 		return nil, 0, err
 	}
-	// The pool is recorded before a coin is taken from it, and a coin a
-	// run that stopped took and never recorded goes back (send.Journal).
-	send.Journal(h.st, h.e.Pool, send.Reconcile(ctx, h.st, h.e.Pool, p.Chain, g.say))
-	if err := h.st.Save(); err != nil {
-		return nil, 0, err
-	}
-	defer func() {
-		send.Unjournal(h.st)
-		_ = h.st.Save()
-	}()
-	once := &oncePurse{Purse: p, record: func(tx *transaction.Transaction) error { return recordPayment(h, tx) }}
+	defer way.done()
+	once := &oncePurse{Wallet: way.w, keep: way.keep}
 	body, _ := json.Marshal(lookup.Question{Service: boxrec.LookupService, Query: q})
 	tap := &heldpay.Tap{}
 	watch := &limitWatch{next: tap}
@@ -796,9 +935,10 @@ func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker,
 			Method: http.MethodPost, Headers: map[string]string{"content-type": "application/json"}, Body: body})
 	})
 	if once.tx != nil && heldWhy(tap) != "" {
+		g.hostAccepted(h, once.tx)
 		// The host took the payment and holds it for confirmation: once it
 		// is mined, the same payment, sent again, buys the answer.
-		resp, ferr = g.sendHeldAgain(ctx, p, once.tx, tap, resp, ferr, func(payment string) (*http.Response, error) {
+		resp, ferr = g.sendHeldAgain(ctx, way, once.tx, tap, resp, ferr, func(payment string) (*http.Response, error) {
 			return af.Fetch(ctx, strings.TrimRight(base, "/")+"/lookup", &clients.SimplifiedFetchRequestOptions{
 				Method: http.MethodPost, Headers: map[string]string{"content-type": "application/json", "x-bsv-payment": payment}, Body: body})
 		})
@@ -814,13 +954,20 @@ func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker,
 		}
 	}
 	answered := ferr == nil && status == http.StatusOK
+	if once.tx != nil && answered {
+		g.hostAccepted(h, once.tx)
+	}
 	switch {
 	case once.tx == nil:
 		// No payment was made: there is nothing to keep.
 	case answered && paid != "":
 		// The host recorded it, unbroadcast, and its payee broadcasts it
-		// when it settles: the change is held until then.
+		// when it settles: the change is held until then. A wallet of the
+		// home's own holds it unsent until it is told to send it.
 		_, _ = fmt.Fprintf(g.stdout, "paid %s sat to %s in %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid), termsafe.Abbrev(payee), once.tx.TxID())
+		if h.e.Embedded == nil {
+			g.sendPayment(ctx, way, once.tx)
+		}
 	default:
 		// A payment was handed to the host and the host did not answer for
 		// it. Its coins are NOT given back to the pool: the host holds a
@@ -829,7 +976,7 @@ func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker,
 		// kept as made, and broadcast from here, so that its change does
 		// not wait on a host that may never settle it.
 		g.say("a payment of this home's, %s, was sent to %s and the question was not answered: it left this process, so it is kept as made and its coins are not reused; the host's payee can still settle it", once.tx.TxID(), base)
-		g.broadcastPayment(ctx, p, once.tx)
+		g.sendPayment(ctx, way, once.tx)
 	}
 	switch {
 	case once.tx != nil && heldWhy(tap) != "":
@@ -878,6 +1025,7 @@ func cmdHistory(ctx context.Context, g *global, args []string) error {
 	after := fs.String("after", "", "the page after this cursor <created>:<txid>")
 	all := fs.Bool("all", false, "ask every page from there on, each one paid question")
 	maxSats := fs.Uint64("max-sats", limits.DefaultMaxPrice, "the most one question is paid")
+	fs.BoolVar(&g.walletAny, "wallet-any", false, "on a home on a wallet of its own: pay from a wallet other than the pinned one (warns)")
 	total := fs.Uint64("budget", limits.DefaultBudget, "the most this command pays in all, over every page")
 	office := fs.String("office", "", "the office (default the configured office)")
 	if pos, err := parse(fs, args); err != nil {
@@ -1077,4 +1225,46 @@ func cmdTerms(ctx context.Context, g *global, args []string) error {
 		}
 	}
 	return nil
+}
+
+// boundedBody is a message's body as the terminal gets it: filtered, at
+// most termsafe.MaxLines lines of termsafe.MaxCols columns, with every cut
+// marked on the line it cuts and naming read -raw, which writes the body
+// whole. A cut is never silent: a cut line read as the whole line (a key,
+// a base64 blob) is wrong data.
+func boundedBody(body, txid string) string {
+	lines := strings.Split(body, "\n")
+	var b strings.Builder
+	for i, line := range lines {
+		if i >= termsafe.MaxLines-1 && i < len(lines)-1 {
+			fmt.Fprintf(&b, "[cut: %d more line(s); bbox read -raw %s > FILE writes the message whole]\n", len(lines)-i, txid)
+			break
+		}
+		clean := termsafe.Text(line)
+		b.WriteString(clean)
+		if utf8.RuneCountInString(clean) >= termsafe.MaxCols && utf8.RuneCountInString(line) > termsafe.MaxCols {
+			fmt.Fprintf(&b, " [line %d cut at %d columns; bbox read -raw %s > FILE writes the message whole]", i+1, termsafe.MaxCols, txid)
+		}
+		if i < len(lines)-1 {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// isTerminal reports whether w is a terminal: a character device other
+// than the null device, which takes -raw's bytes as a file would.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
+		return false
+	}
+	return true
 }
