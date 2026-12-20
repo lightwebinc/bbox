@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/lightwebinc/bcommon/nodeapi"
@@ -39,15 +42,20 @@ func cmdReclaim(ctx context.Context, g *global, args []string) error {
 	}
 	var views []nodeapi.Chain
 	if *second != "" {
-		if *second == g.cfg.ChainSpec() {
-			return usage("reclaim_chain %q is the chain view itself: a second view must be another source", *second)
-		}
 		hc, err := g.headerClient()
 		if err != nil {
 			return err
 		}
-		v, err := nodeapi.ParseChain(*second, nodeapi.ChainOptions{WoCKey: g.cfg.WoCKey, WoCRate: g.cfg.WoCRate, Headers: hc, Client: httpClient})
+		opt := nodeapi.ChainOptions{WoCKey: g.cfg.WoCKey, WoCRate: g.cfg.WoCRate, Headers: hc, Client: httpClient}
+		v, err := nodeapi.ParseChain(*second, opt)
 		if err != nil {
+			return usage("reclaim_chain %q: %v", *second, err)
+		}
+		first, err := nodeapi.ParseChain(g.cfg.ChainSpec(), opt)
+		if err != nil {
+			return usage("chain %q: %v", g.cfg.ChainSpec(), err)
+		}
+		if err := independent(ctx, first, v, lookupHost); err != nil {
 			return usage("reclaim_chain %q: %v", *second, err)
 		}
 		views = append(views, v)
@@ -153,4 +161,103 @@ func cmdReclaim(ctx context.Context, g *global, args []string) error {
 		_ = eng.Close(context.WithoutCancel(ctx))
 	}
 	return firstErr
+}
+
+// lookupHost resolves a host name to its addresses. Tests replace it.
+var lookupHost = func(ctx context.Context, host string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return net.DefaultResolver.LookupHost(ctx, host)
+}
+
+// independent holds the second chain view a reclaim asks to being another
+// source than the first: the backends that answer Spender and Known in
+// each, named by where they are reached (lowercase, the path dropped, the
+// host resolved to its addresses), must not overlap. A spelling of the
+// same node (a trailing slash, localhost for 127.0.0.1, a list that starts
+// with the first view) is the same view asked twice, which proves nothing.
+func independent(ctx context.Context, a, b *nodeapi.Sources, resolve func(context.Context, string) ([]string, error)) error {
+	ka, err := answerers(ctx, a, resolve)
+	if err != nil {
+		return fmt.Errorf("the chain view: %w", err)
+	}
+	kb, err := answerers(ctx, b, resolve)
+	if err != nil {
+		return err
+	}
+	for k := range kb {
+		if ka[k] {
+			return fmt.Errorf("it asks %s, as the chain view does: a second view must be another source", k)
+		}
+	}
+	return nil
+}
+
+// answerers names where the backends that answer Spender and Known in s
+// are reached.
+func answerers(ctx context.Context, s *nodeapi.Sources, resolve func(context.Context, string) ([]string, error)) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, b := range []any{s.Spends, s.Knows} {
+		var base string
+		switch v := b.(type) {
+		case *nodeapi.WoC:
+			if v.Base == "" {
+				out["woc:"+strings.ToLower(v.Network)] = true
+				continue
+			}
+			base = v.Base
+		case *nodeapi.Asset:
+			base = v.Base
+		case nil:
+			continue
+		default:
+			return nil, fmt.Errorf("cannot tell where a %T backend is reached", b)
+		}
+		keys, err := reachedAt(ctx, base, resolve)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range keys {
+			out[k] = true
+		}
+	}
+	return out, nil
+}
+
+// reachedAt names a backend URL by host and port: the host lowercased and
+// each address it resolves to.
+func reachedAt(ctx context.Context, raw string, resolve func(context.Context, string) ([]string, error)) ([]string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("backend %q: not a URL", raw)
+	}
+	host, port := strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")), u.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		}
+	}
+	keys := []string{net.JoinHostPort(host, port)}
+	addrs := []string{host}
+	if net.ParseIP(host) == nil {
+		if addrs, err = resolve(ctx, host); err != nil {
+			return nil, fmt.Errorf("backend %s: resolve %s: %w", raw, host, err)
+		}
+	}
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				ip = ip4
+			}
+			// Every loopback address is this machine.
+			if ip.IsLoopback() {
+				a = "loopback"
+			} else {
+				a = ip.String()
+			}
+		}
+		keys = append(keys, net.JoinHostPort(a, port))
+	}
+	return keys, nil
 }

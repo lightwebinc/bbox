@@ -52,7 +52,7 @@ func TestReclaim(t *testing.T) {
 	h.expireSent("alice", time.Now().Add(-2*time.Hour).Unix())
 	// One chain view is refused: two must agree, or -one-source.
 	h.want(h.run("alice", "", "reclaim"), exitUsage, "needs a second, independent chain view")
-	h.want(h.run("alice", "", "reclaim", "-reclaim-chain", "asset:"+h.chainS.URL), exitUsage, "is the chain view itself")
+	h.want(h.run("alice", "", "reclaim", "-reclaim-chain", "asset:"+h.chainS.URL), exitUsage, "must be another source")
 	second := httptest.NewServer(h.chain)
 	t.Cleanup(second.Close)
 	r := h.must("alice", "", "reclaim", "-reclaim-chain", "asset:"+second.URL)
@@ -142,5 +142,42 @@ func TestIsTerminalNullDevice(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if isTerminal(f) {
 		t.Fatal("the null device is taken for a terminal")
+	}
+}
+
+// TestReclaimSpentElsewhere: a payment whose coin another transaction
+// spent is not reclaimed, and its held change is released only when both
+// chain views say so.
+func TestReclaimSpentElsewhere(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	h.identity("alice")
+	bob := h.identity("bob")
+	h.env["BBOX_OFFICE"] = h.newOffice("alice")
+
+	tx := h.send("alice", bob, "a coffee", "-pay", "5000", "-expires", "2h")
+	h.expireSent("alice", time.Now().Add(-2*time.Hour).Unix())
+	var coins []map[string]any
+	h.editState("alice", func(st map[string]any) {
+		for _, k := range st["keys"].(map[string]any) {
+			sent, _ := k.(map[string]any)["sent"].([]any)
+			for _, e := range sent {
+				pc, _ := e.(map[string]any)["paymentCoins"].([]any)
+				for _, c := range pc {
+					coins = append(coins, c.(map[string]any))
+				}
+			}
+		}
+	})
+	if len(coins) == 0 {
+		t.Fatal("no payment coins recorded")
+	}
+	h.chain.SpendElsewhere(coins[0]["txid"].(string), uint32(coins[0]["vout"].(float64)), strings.Repeat("ef", 32))
+	second := httptest.NewServer(h.chain)
+	t.Cleanup(second.Close)
+	r := h.run("alice", "", "reclaim", tx, "-reclaim-chain", "asset:"+second.URL)
+	if !strings.Contains(r.stdout+r.stderr, "not by the payment") || !strings.Contains(r.stdout+r.stderr, "is released") {
+		t.Fatalf("reclaim of a payment spent elsewhere:\n%s\n%s", r.stdout, r.stderr)
 	}
 }

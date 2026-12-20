@@ -50,8 +50,8 @@ until 1.0, a minor release may change the configuration.
   home an hour after its envelope expired, when the chain view shows its
   coins unspent and does not know it, and its held change is released
   (spec section 10). Two independent chain views must agree (`chain` and
-  the new `reclaim_chain`, or `-reclaim-chain`); `-one-source` relies on
-  one, with a warning. The envelope's record keeps the payment and its
+  the new `reclaim_chain`, or `-reclaim-chain`, on another host and port
+  than `chain`); `-one-source` relies on one, with a warning. The envelope's record keeps the payment and its
   coins for this.
 - Configuration key `send_from` (`relationship` or `identity`).
 
@@ -69,7 +69,9 @@ until 1.0, a minor release may change the configuration.
   leaves it out; `ack -force` acknowledges it.
 - `list` and `read` with no `-office` read each key kept for a recipient
   in every office the home wrote in under it, where a reply to it comes.
-- bcommon v0.58.1 (was v0.51.0), Go and the TypeScript host module alike.
+- `fund -txid`, and `fund -beef` when `chain` is set, leave out an output
+  the chain view shows spent, which every later spend of it would fail on.
+- bcommon v0.59.0 (was v0.51.0), Go and the TypeScript host module alike.
   No change to what bbox accepts, sends or stores on a host.
 
 ## 0.10.1 - 2026-12-16
