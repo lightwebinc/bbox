@@ -6,20 +6,24 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/termsafe"
 
 	"github.com/lightwebinc/bbox/internal/state"
 	"github.com/lightwebinc/bbox/send"
 )
 
-const reclaimHelp = `usage: bbox reclaim [txid...]
+const reclaimHelp = `usage: bbox reclaim [txid...] [-reclaim-chain SPEC | -one-source]
 
 Take back the coins of a payment sent inside an envelope that the recipient
 did not take (spec section 10). The payment was never broadcast by this
 home; its coins are spent back to the home's fund key once more than an
 hour has passed since the envelope expired, and only while the chain view,
 mempool included, shows every coin unspent and does not know the payment.
-A missing receipt is never the evidence: the chain is. The payment's
+A missing receipt is never the evidence: the chain is, and two
+independent chain views must agree (chain, and reclaim_chain or
+-reclaim-chain: another node, or WhatsOnChain); -one-source relies on
+chain alone, with a warning. The payment's
 change, held in the pool until the payment mined, is released, and the
 reclaim's output joins the pool once it mines. With no txid every payment
 this home sent that may be reclaimed now is; one that may not yet is
@@ -27,9 +31,28 @@ listed with the time it may.`
 
 func cmdReclaim(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("reclaim", reclaimHelp)
+	second := fs.String("reclaim-chain", g.cfg.ReclaimChain, "a second chain view, independent of chain, that must agree")
+	oneSource := fs.Bool("one-source", false, "rely on the one chain view")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	var views []nodeapi.Chain
+	if *second != "" {
+		if *second == g.cfg.ChainSpec() {
+			return usage("reclaim_chain %q is the chain view itself: a second view must be another source", *second)
+		}
+		hc, err := g.headerClient()
+		if err != nil {
+			return err
+		}
+		v, err := nodeapi.ParseChain(*second, nodeapi.ChainOptions{WoCKey: g.cfg.WoCKey, WoCRate: g.cfg.WoCRate, Headers: hc, Client: httpClient})
+		if err != nil {
+			return usage("reclaim_chain %q: %v", *second, err)
+		}
+		views = append(views, v)
+	} else if *oneSource {
+		g.say("WARNING: -one-source: a reclaim rests on the one chain view %s; a view that is wrong or behind can make it spend coins the recipient took", g.cfg.ChainSpec())
 	}
 	h, err := g.openHome()
 	if err != nil {
@@ -53,7 +76,7 @@ func cmdReclaim(ctx context.Context, g *global, args []string) error {
 	if len(pos) == 0 {
 		for _, st := range h.root.All() {
 			for _, s := range st.Sent {
-				if s.PaymentTxid != "" && s.PaymentRaw != "" {
+				if s.PaymentTxid != "" && s.PaymentRaw != "" && !s.ReclaimDone {
 					add(st, s.Txid)
 				}
 			}
@@ -100,7 +123,7 @@ func cmdReclaim(ctx context.Context, g *global, args []string) error {
 		}
 		for _, id := range j.txs {
 			s := h.st.SentByTxid(id)
-			r, err := eng.Reclaim(ctx, s)
+			r, err := eng.Reclaim(ctx, s, views, *oneSource)
 			var early *send.EarlyError
 			switch {
 			case err == nil:
@@ -113,6 +136,11 @@ func cmdReclaim(ctx context.Context, g *global, args []string) error {
 				}
 			case errors.Is(err, send.ErrPaymentTaken):
 				_, _ = fmt.Fprintf(g.stdout, "%s: the recipient took the payment %s; nothing to reclaim\n", id, s.PaymentTxid)
+			case errors.Is(err, send.ErrReclaimed):
+				_, _ = fmt.Fprintf(g.stdout, "%s: the payment is reclaimed already, by %s\n", id, s.Reclaimed)
+			case errors.Is(err, send.ErrOneSource):
+				g.say("%s: %v", id, err)
+				keep(usage("%v", err))
 			case errors.Is(err, send.ErrNoPaymentRecord):
 				g.say("%s: %v", id, err)
 				keep(refused("%s: %v", id, err))

@@ -334,6 +334,9 @@ type Sent struct {
 	// recorded before it is sent, so a run that stops sends it again.
 	Reclaimed  string `json:"reclaimed,omitempty"`
 	ReclaimRaw string `json:"reclaimRaw,omitempty"`
+	// ReclaimDone is set once the reclaim mined and the pool took its
+	// output: a later reclaim of the envelope does nothing.
+	ReclaimDone bool `json:"reclaimDone,omitempty"`
 	// Swept is the sweep that retracts it.
 	Swept string `json:"swept,omitempty"`
 }
