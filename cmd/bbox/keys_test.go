@@ -121,7 +121,7 @@ func TestContextKeysConversation(t *testing.T) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Version != 2 || st.Keys[from[1]].Label != "bbox/from/"+okey[1] || len(st.Keys) != 2 {
+	if st.Version != 3 || st.Keys[from[1]].Label != "bbox/from/"+okey[1] || len(st.Keys) != 2 {
 		t.Fatalf("state keys: %+v", st)
 	}
 	q, err := os.ReadFile(filepath.Join(h.dir, "bob", "borg-queue-default.json"))

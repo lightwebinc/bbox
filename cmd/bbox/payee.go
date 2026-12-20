@@ -40,7 +40,11 @@ func (g *global) openPayee(ctx context.Context) (*payeecmd.Session, error) {
 		h.close()
 		return nil, err
 	}
-	p, err := g.purse(ctx, h, h.e, hc, 0)
+	if h.e.Embedded == nil {
+		h.close()
+		return nil, usage("payee settle takes payments into the home's embedded wallet, and this home's key is in a wallet of its own (config key wallet): settle from a home with an embedded wallet")
+	}
+	p, err := g.purse(ctx, h, h.e.Embedded, hc, 0)
 	if err != nil {
 		h.close()
 		return nil, err

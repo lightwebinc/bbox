@@ -124,6 +124,8 @@ on a regtest chain you run, for development and tests).
 | `settle` | `arcade:<network>` on main and test | the settlement leg for what is mined (funding trees, sweeps, a payment a recipient or a payee takes): `arcade:main`, `arcade:test`, `arcade:<url>`, `arc:<url>`, `rpc:<url>` or `tcp:<host:port>` (see [Chain services](#chain-services)) |
 | `timeout` | `15s` | bounds each request; `1s` to `5m` |
 | `tree_count` | `32` | outputs of a new funding tree, 1 to 1000 |
+| `wallet` | `embedded` | where the identity key is held: `embedded` (`identity.json` in the home) or `wire:<URL>`, a BRC-100 wallet on a loopback URL (`http://` wallet wire, `json+http://` a desktop wallet's JSON interface). Set before `init`; a home is one kind or the other ([usage.md](usage.md#a-home-on-a-wallet-of-its-own)) |
+| `wallet_url` | the `wallet` one, on a home on a wallet of its own | the BRC-100 wallet `fund -pay` pays from and `withdraw` pays back to, on a loopback URL; `-wallet` overrides it for one command |
 | `woc_key` | none | a WhatsOnChain API key, for `chain` and the free tier's limit of 3 requests a second |
 | `woc_rate` | `3` | the WhatsOnChain requests a second the key's plan allows |
 
@@ -235,7 +237,9 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | --- | --- | --- | --- |
 | `fund` | `-txid TXID` | none | import a mined payment you sent from your own wallet to the fund address, read from the chain view |
 | `fund` | `-beef FILE` | none | import that payment as the BEEF your wallet hands over (`-` for standard input; binary or hex), with no lookup |
-| `fund` | `-mined-only` | `fund_mined_only` | with `-beef`, refuse a payment that has not mined yet |
+| `fund` | `-pay SATS` | none | have a BRC-100 wallet on this machine pay SATS to the fund address, and import the payment |
+| `fund`, `withdraw` | `-wallet URL` | `wallet_url`, else the `wallet` one | that wallet, on a loopback URL |
+| `fund` | `-mined-only` | `fund_mined_only` | with `-beef` or `-pay`, refuse a payment that has not mined yet |
 | `fund` | `-blocks N` | 101 | coinbase: only on a regtest chain you run (development and tests); blocks to mine, or with `-rescan` blocks to re-read |
 | `fund` | `-batch N` | 30 | coinbase: only on a regtest chain you run; blocks per `generatetoaddress` call |
 | `fund` | `-rescan` | false | coinbase: only on a regtest chain you run; re-read recent blocks for coinbase the pool lacks |
@@ -256,6 +260,9 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `history` | `-all` | false | every page from there on |
 | `history` | `-max-sats N` | 1000 | the most one question is paid |
 | `history` | `-budget N` | 16000 | the most the command pays in all |
+| `withdraw` | `-sats N` | every free coin, less the fee | pay N and keep the change |
+| `withdraw` | `-yes` | false | pay; without it, print what would be paid |
+| `withdraw` | `-redeliver TXID` | none | hand an earlier withdrawal to its wallet again; spends nothing new |
 | `payee key` | `-out FILE` | none | where `BBOX_PAYEE_KEY` is written (`-` for standard output) |
 | `payee settle` | `-in-flight N` | 16 | payments broadcast and not yet mined at once |
 

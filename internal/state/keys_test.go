@@ -68,7 +68,7 @@ func TestKeysRefused(t *testing.T) {
 		"no label":          `{"version":2,"identity":"` + homeID + `","keys":{"` + keyA + `":{"version":2,"identity":"` + keyA + `"}}}`,
 		"nested keys":       `{"version":2,"identity":"` + homeID + `","keys":{"` + keyA + `":{"version":2,"identity":"` + keyA + `","label":"bbox/from/x","keys":{}}}}`,
 		"home as key":       `{"version":2,"identity":"` + homeID + `","keys":{"` + homeID + `":{"version":2,"identity":"` + homeID + `","label":"bbox/from/x"}}}`,
-		"version 3":         `{"version":3,"identity":"` + homeID + `"}`,
+		"version 4":         `{"version":4,"identity":"` + homeID + `"}`,
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, File), []byte(body), 0o600); err != nil {

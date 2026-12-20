@@ -3,6 +3,50 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.12.0 - 2026-12-20
+
+### Upgrading
+
+- The home's state file is version 3 (it gains `withdrawals` and
+  `openPayments`). bbox 0.12 reads versions 1 to 3 and writes 3; bbox 0.11
+  refuses a version 3 file rather than drop a withdrawal's record of the
+  coins it spent, so do not go back to 0.11 with a home 0.12 has used.
+
+### Added
+
+- `fund -pay SATS [-wallet URL]`: a BRC-100 wallet on this machine pays the
+  fund address (`createAction`) and the payment is imported as `fund -beef`
+  imports one; a payment not mined yet is held until it mines.
+- `withdraw [-sats N] [-yes]` pays the pool's free coin (mined, locked to
+  the fund key) back to that wallet as a BRC-29 payment to the wallet's own
+  identity key, and hands it over (`internalizeAction`). It previews
+  without `-yes`; it records the withdrawal before its coins leave the
+  pool and before it is sent (state `withdrawals`, and a copy in
+  `withdrawals/TXID.json`); the next `withdraw -yes` sends one a stopped run
+  left, one the network refuses gives its unspent coins back, and
+  `-redeliver TXID` hands one over again, only to the wallet it pays.
+- `wallet = wire:<URL>`: a home whose identity key stays in a BRC-100
+  wallet on a loopback URL (`http://` wallet wire, `json+http://` a desktop
+  wallet such as BSV Desktop). `init` writes no key and pins the wallet's
+  identity key in `keyholder.json`; a home of the other kind, or another
+  wallet, is refused. The coin pool stays in the home. Office and
+  relationship keys work as on an embedded home: derived through the
+  wallet's `createHmac`, held in memory for the command, never written.
+- On such a home `history` is paid by the wallet (bcommon `purse.External`):
+  the payment is recorded open before the host is handed it; one the host
+  accepted or the chain knows is only ever sent, one neither knows is let
+  go, and the next priced question settles what a stopped run left.
+- On such a home `internalize` hands a payment to the identity to the
+  wallet; a payment to a context key still goes to the pool.
+- Configuration keys `wallet` and `wallet_url`; `doctor` prints where the
+  key is held, the wallet payments go through, withdrawals not sent or not
+  taken, and payments a wallet holds unsent.
+
+### Changed
+
+- `payee settle` is refused on a home on a wallet of its own: it takes
+  payments into an embedded wallet's pool.
+
 ## 0.11.0 - 2026-12-20
 
 ### Upgrading

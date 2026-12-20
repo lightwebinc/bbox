@@ -139,6 +139,16 @@ transaction it spends carries a proof and its scripts verify. Its coin is
 spendable once it mines, which a later command notices by itself.
 `-mined-only` (`fund_mined_only = true`) takes mined payments only.
 
+**Or let your BRC-100 wallet pay.** With a desktop wallet on the same
+machine, `bbox fund -pay 20000 -wallet json+http://127.0.0.1:3321` asks it
+to pay the fund address (it may ask you to approve) and takes the payment
+at once. `bbox withdraw -wallet ...` shows what it would pay back to that
+wallet, and `withdraw -yes` pays it: only coin that is mined and free, to
+the wallet's own key. Set `wallet_url` to skip the flag. To keep the
+identity key itself in that wallet, set `wallet = wire:<URL>` before
+`bbox init`; the home then holds only its coin pool and state
+([usage.md](usage.md#your-own-brc-100-wallet)).
+
 `bbox fund` without `-txid` or `-beef` mines coinbase through a node's
 `generatetoaddress`. Coinbase: only on a regtest chain you run
 (development and tests); it is refused on `main`, and no public node

@@ -27,11 +27,12 @@ import (
 	"github.com/lightwebinc/bcommon/payee"
 )
 
-// Version is the state file's format version. Version 2 added Keys; a
-// version 1 file is read as version 2 with no keys, and written back as
-// version 2, so an older bbox, which would drop the keys it does not know,
-// refuses the file rather than lose them.
-const Version = 2
+// Version is the state file's format version. Version 2 added Keys, and
+// version 3 Withdrawals and OpenPayments; an older file is read as version
+// 3 with none, and written back as version 3, so an older bbox, which would
+// drop what it does not know (and with a withdrawal, the record of coins
+// it spent), refuses the file rather than lose it.
+const Version = 3
 
 // File is the state file's name in the home.
 const File = "state.json"
@@ -95,6 +96,19 @@ type State struct {
 	// payment is recorded before it is sent: from then on the host holds a
 	// transaction that spends the coin.
 	Payments []Payment `json:"payments,omitempty"`
+
+	// OpenPayments are the payments a wallet of the home's own made for a
+	// priced question and holds unsent (purse.External): recorded before
+	// the payment is handed to the host, and closed once the wallet sends
+	// or lets it go. One still here when a command starts was left by a
+	// run that stopped, and holds the wallet's coins until it is settled.
+	// The home's own state only.
+	OpenPayments []OpenPayment `json:"openPayments,omitempty"`
+
+	// Withdrawals are the payments withdraw made from the pool to the
+	// home's own wallet: recorded before their coins leave the pool and
+	// before they are sent. The home's own state only.
+	Withdrawals []Withdrawal `json:"withdrawals,omitempty"`
 
 	// Taking is the coin pool as it stood when a command that spends from
 	// it last saved this state: the record made before a coin is taken. A
@@ -404,11 +418,11 @@ func Load(home, identity string) (*State, error) {
 		return nil, fmt.Errorf("state %s: %w", p, err)
 	}
 	switch s.Version {
-	case 1:
+	case 1, 2:
 		s.Version = Version
 	case Version:
 	default:
-		return nil, fmt.Errorf("state %s: version %d, this bbox reads 1 and %d", p, s.Version, Version)
+		return nil, fmt.Errorf("state %s: version %d, this bbox reads 1 to %d", p, s.Version, Version)
 	}
 	if identity != "" && s.Identity != identity {
 		return nil, fmt.Errorf("state %s: belongs to identity %s, not this home's %s", p, s.Identity, identity)
@@ -536,4 +550,81 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// OpenPayment is a payment a wallet of the home's own holds unsent: the
+// wallet's reference for the action, hex, and its txid.
+type OpenPayment struct {
+	Reference string `json:"reference"`
+	Txid      string `json:"txid,omitempty"`
+	// Accepted is set once the host answered for the payment (the answer,
+	// or a hold for confirmation): the host has it and may broadcast it at
+	// any time, now or when its payee settles, so it is only ever sent,
+	// never let go.
+	Accepted bool `json:"accepted,omitempty"`
+}
+
+// OpenPayment records a payment the wallet holds unsent (open), or closes
+// its record. It reports whether anything changed.
+func (s *State) OpenPayment(reference, txid string, open bool) bool {
+	i := slices.IndexFunc(s.OpenPayments, func(o OpenPayment) bool { return o.Reference == reference })
+	switch {
+	case open && i < 0:
+		s.OpenPayments = append(s.OpenPayments, OpenPayment{Reference: reference, Txid: txid})
+	case !open && i >= 0:
+		s.OpenPayments = slices.Delete(s.OpenPayments, i, i+1)
+	default:
+		return false
+	}
+	return true
+}
+
+// AcceptOpenPayment marks the open payment txid names as accepted by the
+// host. It reports whether anything changed.
+func (s *State) AcceptOpenPayment(txid string) bool {
+	for i := range s.OpenPayments {
+		if s.OpenPayments[i].Txid == txid && !s.OpenPayments[i].Accepted {
+			s.OpenPayments[i].Accepted = true
+			return true
+		}
+	}
+	return false
+}
+
+// Withdrawal is a withdrawal's record: the payment, the coins it spends,
+// and what the wallet needs to take it.
+type Withdrawal struct {
+	Txid      string `json:"txid"`
+	Wallet    string `json:"wallet"`
+	Recipient string `json:"recipientIdentityKey"`
+	Sender    string `json:"senderIdentityKey"`
+	Prefix    string `json:"derivationPrefix"`
+	Suffix    string `json:"derivationSuffix"`
+	Satoshis  uint64 `json:"satoshis"`
+	// Beef is the payment as Atomic BEEF, hex; its output 0 pays the
+	// wallet.
+	Beef string `json:"beef"`
+	// Coins are the pool coins it spends, and Change its output back to
+	// the home's fund key, if any.
+	Coins  []bwallet.Output `json:"coins"`
+	Change *bwallet.Output  `json:"change,omitempty"`
+	// Sent is set once the settlement leg took it, and Delivered once the
+	// wallet took it.
+	Sent      bool `json:"sent,omitempty"`
+	Delivered bool `json:"delivered,omitempty"`
+	// Refused is why the network refused it: it never mines, its coins
+	// are back in the pool, and it is not handed over.
+	Refused string `json:"refused,omitempty"`
+	// At is when it was made, RFC 3339.
+	At string `json:"at"`
+}
+
+// WithdrawalByTxid is the withdrawal txid names, or nil.
+func (s *State) WithdrawalByTxid(txid string) *Withdrawal {
+	for i := range s.Withdrawals {
+		if s.Withdrawals[i].Txid == txid {
+			return &s.Withdrawals[i]
+		}
+	}
+	return nil
 }

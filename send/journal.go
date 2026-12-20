@@ -145,6 +145,15 @@ func addSpends(out map[string]bool, st *state.State) {
 		raw(st.Sent[i].PaymentRaw)
 		raw(st.Sent[i].ReclaimRaw)
 	}
+	// A withdrawal recorded and not yet sent spends its coins too: the
+	// next withdraw sends it.
+	for i := range st.Withdrawals {
+		if st.Withdrawals[i].Refused == "" {
+			if tx, err := funding.Rebuild("", "", st.Withdrawals[i].Beef); err == nil {
+				add(tx)
+			}
+		}
+	}
 	for i := range st.Payments {
 		if tx, err := funding.Rebuild("", "", st.Payments[i].Beef); err == nil {
 			add(tx)

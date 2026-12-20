@@ -50,6 +50,9 @@ type harness struct {
 	paidS  *httptest.Server
 	env    map[string]string
 	office string
+	// homeEnv is environment for one home only, over env: a home on a
+	// wallet of its own names it here.
+	homeEnv map[string]map[string]string
 
 	mu sync.Mutex
 	// onSend, when set, runs once, before the chain takes the next
@@ -100,7 +103,7 @@ func (h *harness) serveChain(w http.ResponseWriter, r *http.Request) {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: t.TempDir(), chain: testchain.New(700)}
+	h := &harness{t: t, dir: t.TempDir(), chain: testchain.New(700), homeEnv: map[string]map[string]string{}}
 	h.a, h.b = testchain.NewHost(h.chain), testchain.NewHost(h.chain)
 	h.chainS = httptest.NewServer(http.HandlerFunc(h.serveChain))
 	h.aS, h.bS = httptest.NewServer(h.a), httptest.NewServer(h.b)
@@ -137,6 +140,9 @@ func (h *harness) run(name, stdin string, args ...string) result {
 	env := func(k string) string {
 		if k == "BBOX_HOME" {
 			return filepath.Join(h.dir, name)
+		}
+		if v, ok := h.homeEnv[name][k]; ok {
+			return v
 		}
 		return h.env[k]
 	}
@@ -232,6 +238,9 @@ func (h *harness) global(name string) (*global, *bytes.Buffer, *bytes.Buffer) {
 	env := func(k string) string {
 		if k == "BBOX_HOME" {
 			return filepath.Join(h.dir, name)
+		}
+		if v, ok := h.homeEnv[name][k]; ok {
+			return v
 		}
 		return h.env[k]
 	}

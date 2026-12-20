@@ -9,7 +9,7 @@ import (
 
 // A state file written before the payee record moved into payee.Book loads
 // and saves byte for byte: "settled" and "unsettleable" keep their place.
-// The one change is the version, 1 read and 2 written.
+// The one change is the version, 1 read and 3 written.
 func TestPayeeBookKeepsStateBytes(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "state-payee.json"))
 	if err != nil {
@@ -33,7 +33,7 @@ func TestPayeeBookKeepsStateBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = bytes.Replace(want, []byte(`"version": 1,`), []byte(`"version": 2,`), 1)
+	want = bytes.Replace(want, []byte(`"version": 1,`), []byte(`"version": 3,`), 1)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("saved state differs:\n%s\nwant:\n%s", got, want)
 	}

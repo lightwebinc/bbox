@@ -40,7 +40,9 @@ func fromLabel(recipient []byte) (string, error) {
 
 // persona is a key a home acts under: its identity, or one of its context
 // keys. Its signer signs records, trees and sweeps; st is its state; e is
-// its wallet over the home's one pool, which takes a payment to it.
+// its wallet over the home's one pool, which takes a payment to it: nil for
+// the identity of a home on a wallet of its own, whose payments go to that
+// wallet.
 type persona struct {
 	label  string // "" for the identity
 	signer *bwallet.Signer
@@ -58,7 +60,7 @@ func (p *persona) what() string {
 
 // self is the home's identity as a persona.
 func (h *home) self() *persona {
-	return &persona{signer: h.e.Signer(), st: h.root, e: h.e}
+	return &persona{signer: h.e.Signer(), st: h.root, e: h.e.Embedded}
 }
 
 // act makes p the persona the home's commands run under.
@@ -74,7 +76,7 @@ func (g *global) derive(ctx context.Context, h *home, label string) (*persona, e
 	if p, ok := h.keys[label]; ok {
 		return p, nil
 	}
-	k, err := contextkey.Derive(ctx, h.e, g.cfg.Originator, label)
+	k, err := contextkey.Derive(ctx, h.e.Wallet(), g.cfg.Originator, label)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +144,7 @@ const (
 // committed, or why it is not queued. A failure is a note: the unit is
 // made whether or not the index has it, and only the index makes its key
 // again after the home is lost.
-func (g *global) indexKeys(ctx context.Context, w *bwallet.Embedded, root *state.State, record bool) map[string]string {
+func (g *global) indexKeys(ctx context.Context, w contextkey.Wallet, root *state.State, record bool) map[string]string {
 	keys := root.All()[1:]
 	out := make(map[string]string, len(keys))
 	if len(keys) == 0 {

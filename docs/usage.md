@@ -48,6 +48,8 @@ variables.
 | `init` | creates it | nothing | identity key and empty coin pool; prints the identity (the address senders seal to) and the fund address |
 | `fund -txid TXID` | yes | `chain`, `header_url` (defaults on main and test) | imports a payment you sent from your own wallet to the fund address, once it is mined and its proof checks: how a home on mainnet or testnet is funded |
 | `fund -beef FILE\|-` | yes | `header_url` | imports that payment as the BEEF your wallet hands over, with no lookup; one not mined yet is held until it mines, or refused with `-mined-only` |
+| `fund -pay SATS [-wallet URL]` | yes | `header_url`; a BRC-100 wallet on this machine | has your BRC-100 wallet pay the fund address and imports what it answers, as `fund -beef` does ([below](#your-own-brc-100-wallet)) |
+| `withdraw [-sats N] [-yes]` | yes | `chain`, `settle`, `header_url`; that wallet | pays the pool's free coin back to that wallet: a preview without `-yes`; `-redeliver TXID` hands an earlier withdrawal over again |
 | `fund [-blocks N] [-batch N] [-rescan]` | yes | `rpc`, `chain = asset:URL` | coinbase: only on a regtest chain you run (development and tests). Mines coinbase to the fund address through `generatetoaddress`, or with `-rescan` re-reads recent blocks for coinbase the pool lacks. Refused on network `main` |
 | `office new <name>` | optional | nothing | draws the 10-letter random suffix; prints the office, its topic, and the host's `BBOX_OFFICES` line |
 | `office list` | yes | nothing | the offices this home created |
@@ -57,11 +59,11 @@ variables.
 | `list` | optional | `office`, `hosts`, `header_url` | the open envelopes in the inbox, one box or from one sender, from every host, compared; `-fill` copies an envelope a host lacks across to it |
 | `read [txid...]` | yes | as `list` | verifies, decrypts and prints envelopes, and records them for `ack` and `internalize`; `-raw TXID` writes one body's exact bytes to a file or pipe |
 | `ack <txid>...` | yes | as `send` | acknowledges envelopes read, one receipt per 64; one whose payment is not taken only with `-force` |
-| `internalize <txid>` | yes | as `list`, and `chain`, `settle` | takes the payment inside an envelope into the wallet, then acknowledges it |
+| `internalize <txid>` | yes | as `list`, and `chain`, `settle` | takes the payment inside an envelope into the wallet, then acknowledges it; on a home on a wallet of its own, a payment to the identity goes to that wallet |
 | `history` | yes | `office`, `history_host`, `header_url`, `chain`, `settle` | the priced question: pays the host's 402 from the pool, prints what the host keeps that is no longer open; one page, or every page with `-all`. One payment a question, at most `-max-sats`, and at most `-budget` in all |
 | `terms [URL]` | no | `history_host` or URL | prints a host's terms document |
 | `payee key -out FILE` | yes | nothing | writes `BBOX_PAYEE_KEY` for this home's identity to a new file, mode 0600 |
-| `payee settle <payments.jsonl>...` | yes, the payee's | `header_url`, `chain`, `settle` | internalizes every payment in a host's ledger this home has not: all broadcast, then awaited together (`-in-flight`) |
+| `payee settle <payments.jsonl>...` | yes, the payee's, with an embedded wallet | `header_url`, `chain`, `settle` | internalizes every payment in a host's ledger this home has not: all broadcast, then awaited together (`-in-flight`) |
 | `doctor` | optional | nothing | the home's state, the chain services and fee rate in force, and whether the headers, settlement leg, hosts and priced host answer; reads only |
 | `version` | no | nothing | prints the version |
 
@@ -129,7 +131,7 @@ fund address is the home's funding key (`[1, "bbox message"]`, key id
 `fund`) for the configured network: a mainnet address on `main`, a
 testnet address on `test` and `regtest`. A home is funded by sending coin
 from your own wallet to it and importing the payment with `fund -txid` or
-`fund -beef`.
+`fund -beef`, or with `fund -pay` from a BRC-100 wallet ([below](#your-own-brc-100-wallet)).
 
 ### One host at a time
 
@@ -570,6 +572,85 @@ is left for the next `drop` (exit 2).
 Work an earlier command left unfinished (an envelope a host has not taken)
 does not stop a `drop`: it is reported and left for the next command.
 
+## Your own BRC-100 wallet
+
+A BRC-100 wallet on the same machine (a desktop wallet, or another program
+that serves the wallet wire) can fund a home, take its coin back, and hold
+its identity key. It is reached on a loopback URL only: `http://` for the
+wallet wire, `json+http://` for a desktop wallet's JSON interface (BSV
+Desktop listens on `json+http://127.0.0.1:3321`). Any other host is refused.
+
+```console
+$ bbox fund -pay 20000 -wallet json+http://127.0.0.1:3321
+asking the wallet at json+http://127.0.0.1:3321 to pay 20000 satoshis to the fund address (it may ask you to approve)
+paid by the wallet at json+http://127.0.0.1:3321
+imported 1 of 1 output(s) paying 1Kq3...Vb7, 20000 sat, not mined yet: held until it mines, when a later command collects its proof; pool 1 output(s), 20000 sat
+$ bbox withdraw -wallet json+http://127.0.0.1:3321
+would pay 19850 satoshis from 1 free coin(s) to the wallet at json+http://127.0.0.1:3321 (identity 03a1...c4d2) as a BRC-29 payment, fee about 150 satoshis
+nothing was spent: run again with -yes
+$ bbox withdraw -wallet json+http://127.0.0.1:3321 -yes
+```
+
+`-wallet` is the wallet for one command; config key `wallet_url` names it
+for every command; a home on a wallet of its own (below) uses that wallet
+when neither is set.
+
+**`fund -pay SATS`** asks the wallet to pay SATS to the fund address
+(`createAction`; the wallet chooses its coins and keeps its change) and
+imports the transaction it answers, as `fund -beef` does: a payment not
+mined yet is held until it mines, and the next command that spends
+collects its proof (`-mined-only` refuses it instead). A wallet that paid
+and handed over no transaction is reported with the `fund -txid` to run
+once it mines; a transaction that pays nothing to the fund address is
+refused (exit 1).
+
+**`withdraw`** pays the pool's free coin back to the wallet as a BRC-29
+payment to the wallet's own identity key, which the wallet is asked for:
+it takes no address and no key, so it pays no one else. Free coin is a
+mined pool coin locked to the home's fund key. Funding trees, the payment
+inside an envelope, a payment to one of the home's context keys, coin
+another command has taken, and change not mined yet stay. With no
+`-sats` every free coin is paid, less the fee; `-sats N` pays N and keeps
+the change. Without `-yes` it prints what it would pay and spends nothing.
+
+A withdrawal is recorded in the home's state (`withdrawals`) before its
+coins leave the pool and before it is sent, and a copy is written to
+`withdrawals/TXID.json` after the record; then it is handed to the wallet
+(`internalizeAction`). So a run that stops loses nothing:
+
+| Stopped or failed | What happens next |
+| --- | --- |
+| after the record, before the send | the next `withdraw -yes` (or `-redeliver TXID`) sends it first; `doctor` says `recorded and NOT SENT` |
+| the network refuses it for good (a coin it spends is spent elsewhere) | it is marked refused, every coin the chain view shows unspent goes back to the pool, and it is never handed over (exit 1) |
+| sent, and the wallet did not take it | the coin is paid on chain; `withdraw -redeliver TXID` hands it over again, to the wallet it pays only (exit 3 until then; `doctor` says `NOT TAKEN`) |
+
+### A home on a wallet of its own
+
+```console
+$ echo 'wallet = wire:json+http://127.0.0.1:3321' >> ~/.bbox/config
+$ bbox init
+created /home/user/.bbox around the identity key of the wallet at json+http://127.0.0.1:3321
+identity     03a1...c4d2
+fund address 1Pz8...Qe4 (main)
+```
+
+With `wallet = wire:<URL>` the identity key stays in that wallet: `init`
+writes no key, and pins the wallet's identity key in `keyholder.json`.
+Every command asks the wallet to sign and decrypt, and refuses a wallet
+that answers another identity key (exit 1). The coin pool stays in the
+home, and is spent as on an embedded home: the wallet signs for the fund
+key. A home is one kind or the other: an embedded home opened with
+`wallet` set, or a wallet home opened without it, is refused.
+
+| Command | On a home on a wallet of its own |
+| --- | --- |
+| `send`, `ack`, `drop`, `reclaim` | as on an embedded home: coins from the pool, signed by the wallet |
+| office and relationship keys | as on an embedded home. bcommon `contextkey` derives each key with the wallet's `createHmac`; the key is held in memory for the command, and never written. The identity key never leaves the wallet |
+| `history` | the wallet pays (bcommon `purse.External`): it makes the payment unsent, the home records it (`openPayments`), the host is handed it, then the wallet sends it. A payment the host accepted, or the chain knows, is only ever sent, never let go; one no host accepted and the chain does not know is let go (`abortAction`); one the chain cannot be asked about stays open. The next priced question settles what a stopped run left |
+| `internalize` | a payment to the identity goes to the wallet (`internalizeAction`), not the pool. A payment to a context key goes to the pool, as that key, as on an embedded home: the wallet cannot take what its identity key does not derive |
+| `payee settle` | refused: settle from a home with an embedded wallet |
+| `fund -pay`, `withdraw` | use this wallet unless `-wallet` or `wallet_url` names another |
+
 ## The priced question
 
 ```console
@@ -656,6 +737,7 @@ headers     woc:test tip 1761988
 chain       woc:test
 settle      arcade:test answering
 fee         100/1000 satoshis/bytes, floor 100 sat (static)
+wallet      embedded
 identity    02c6...9a1e
 pool        4 output(s), 96200 sat, 0 immature
 tree        6a41...e3b0 27 of 32 left
