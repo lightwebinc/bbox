@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
@@ -62,10 +63,29 @@ type harness struct {
 	// refuse, when set, is asked for every such transaction; true answers
 	// the client with an error and keeps the transaction from the chain.
 	refuse func(tx *transaction.Transaction) bool
+	// badProof names mined txids whose proof the chain view answers with a
+	// path that is well formed and names the txid, and does not reach the
+	// block's root: a proof the header source must refuse.
+	badProof map[string]bool
 }
 
 // serveChain is the chain, with the onSend hook in front of it.
 func (h *harness) serveChain(w http.ResponseWriter, r *http.Request) {
+	if id, ok := strings.CutPrefix(r.URL.Path, "/api/v1/merkle_proof/"); ok {
+		h.mu.Lock()
+		bad := h.badProof[id]
+		h.mu.Unlock()
+		if _, height, mined := h.chain.Proof(id); bad && mined {
+			txid, _ := chainhash.NewHashFromHex(id)
+			other := chainhash.DoubleHashH([]byte("not the sibling"))
+			yes := true
+			mp := &transaction.MerklePath{BlockHeight: height, Path: [][]*transaction.PathElement{{
+				{Offset: 0, Hash: txid, Txid: &yes}, {Offset: 1, Hash: &other},
+			}}}
+			_, _ = w.Write(mp.Bytes())
+			return
+		}
+	}
 	var tx *transaction.Transaction
 	switch {
 	case r.URL.Path == "/rpc":

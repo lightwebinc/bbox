@@ -206,6 +206,11 @@ the pool; when it cannot be read, the last answer is used for a day, then
 `fee_rate`. `fee_max_tx` refuses any one fee above it. `bbox doctor` shows
 the rate in force.
 
+A withdrawal only moves coin, and its fee is measured on the signed
+transaction, so it pays the rate with a floor of 1 satoshi, and change of
+15 satoshis or more is kept, where `fee_floor` and `fee_dust` are not set:
+a one-coin withdrawal pays about 20 satoshis, not 100.
+
 ## Global flags
 
 Before the command: `bbox [global flags] <command> [flags]`.

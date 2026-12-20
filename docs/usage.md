@@ -601,10 +601,10 @@ Desktop listens on `json+http://127.0.0.1:3321`). Any other host is refused.
 ```console
 $ bbox fund -pay 20000 -wallet json+http://127.0.0.1:3321
 asking the wallet at json+http://127.0.0.1:3321 to pay 20000 satoshis to the fund address (it may ask you to approve)
-paid by the wallet at json+http://127.0.0.1:3321
+paid by the wallet at json+http://127.0.0.1:3321 in 5c1e...9a04
 imported 1 of 1 output(s) paying 1Kq3...Vb7, 20000 sat, not mined yet: held until it mines, when a later command collects its proof; pool 1 output(s), 20000 sat
 $ bbox withdraw -wallet json+http://127.0.0.1:3321
-would pay 19850 satoshis from 1 free coin(s) to the wallet at json+http://127.0.0.1:3321 (identity 03a1...c4d2) as a BRC-29 payment, fee about 150 satoshis
+would pay 19980 satoshis from 1 free coin(s) to the wallet at json+http://127.0.0.1:3321 (identity 03a1...c4d2) as a BRC-29 payment, fee about 20 satoshis
 nothing was spent: run again with -yes
 $ bbox withdraw -wallet json+http://127.0.0.1:3321 -yes
 ```
@@ -616,8 +616,10 @@ when neither is set.
 **`fund -pay SATS`** asks the wallet to pay SATS to the fund address
 (`createAction`; the wallet chooses its coins and keeps its change) and
 imports the transaction it answers, as `fund -beef` does: a payment not
-mined yet is held until it mines, and the next command that spends
-collects its proof (`-mined-only` refuses it instead). A wallet that paid
+mined yet is held until it mines, and the next command that spends,
+`withdraw` included, collects its proof (`-mined-only` refuses it
+instead); `fund -txid TXID` on a payment the pool holds takes it in once
+it mines. A wallet that paid
 and handed over no transaction is reported with the `fund -txid` to run
 once it mines; a transaction that pays nothing to the fund address is
 refused (exit 1). The wallet is asked to pay before the home is locked, so
