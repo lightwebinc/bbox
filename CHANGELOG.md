@@ -55,8 +55,11 @@ until 1.0, a minor release may change the configuration.
   paid is finished with `fund -txid TXID`. A payment of another amount is
   kept, with a warning, and the command exits non-zero.
 - `withdraw` checks, on `-redeliver`, that the payment it hands over spends
-  the recorded coins and pays the recorded amount; a coin it refused to
-  spend is listed by `doctor` as KEPT OUT.
+  the recorded coins and pays the recorded amount, from the home's record
+  or its notice file alike; a coin it refused to spend is listed by
+  `doctor` as KEPT OUT. Every coin's proof is checked against the header
+  source before it is spent; a header source that cannot answer stops the
+  withdrawal.
 
 ### Changed
 
