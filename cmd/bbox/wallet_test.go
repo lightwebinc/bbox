@@ -626,3 +626,50 @@ func TestWalletPinHeld(t *testing.T) {
 		t.Fatalf("-wallet-any did not warn:\n%s%s", r.stdout, r.stderr)
 	}
 }
+
+// R202, R205: a payment held until it mines becomes free coin for withdraw
+// with no send or read between, and fund -txid on the held payment takes it
+// in once it mines; fund -pay names its txid; a one-coin withdrawal pays the
+// rate, not the old 100 satoshi floor.
+func TestHeldPaymentWithdrawn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	d, url := h.deskWallet("keyholder")
+	took := func() []uint64 { _, _, _, t := d.counts(); return t }
+	payTxid := regexp.MustCompile(`paid by the wallet at \S+ in ([0-9a-f]{64})`)
+
+	h.must("bob", "", "init")
+	h.chain.SetHold(true)
+	r := h.must("bob", "", "fund", "-pay", "200000", "-wallet", url)
+	if !strings.Contains(r.stdout, "not mined yet") || payTxid.FindStringSubmatch(r.stdout+r.stderr) == nil {
+		t.Fatalf("fund -pay:\n%s\n%s", r.stdout, r.stderr)
+	}
+	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-yes"), exitRefused, "no free coin")
+	h.chain.SetHold(false)
+	h.chain.Mine()
+	r = h.must("bob", "", "withdraw", "-wallet", url, "-yes")
+	if !strings.Contains(r.stdout, "the wallet took withdrawal") || !strings.Contains(r.stderr, "coin(s) ready") || len(took()) != 1 {
+		t.Fatalf("withdraw after the payment mined:\n%s\n%s (took %v)", r.stdout, r.stderr, took())
+	}
+	if fee := 200000 - took()[0]; fee == 0 || fee >= 100 {
+		t.Fatalf("a one-coin withdrawal paid a fee of %d", fee)
+	}
+
+	// fund -txid on a payment the pool holds takes it in once it mines.
+	h.must("carol", "", "init")
+	h.chain.SetHold(true)
+	r = h.must("carol", "", "fund", "-pay", "50000", "-wallet", url)
+	m := payTxid.FindStringSubmatch(r.stdout + r.stderr)
+	if m == nil {
+		t.Fatalf("fund -pay printed no txid:\n%s\n%s", r.stdout, r.stderr)
+	}
+	h.want(h.run("carol", "", "fund", "-txid", m[1]), exitIncomplete, "no block yet")
+	h.chain.SetHold(false)
+	h.chain.Mine()
+	if r := h.must("carol", "", "fund", "-txid", m[1]); !strings.Contains(r.stdout, "mined: 1 output(s) ready") {
+		t.Fatalf("fund -txid on the held payment:\n%s\n%s", r.stdout, r.stderr)
+	}
+	if out := h.must("carol", "", "doctor").stdout; strings.Contains(out, "held until mined") {
+		t.Fatalf("doctor after fund -txid:\n%s", out)
+	}
+}

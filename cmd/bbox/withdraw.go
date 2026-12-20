@@ -164,7 +164,7 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	if wd.settler, _, err = g.settler(chain); err != nil {
 		return err
 	}
-	if wd.fees, err = g.fees(ctx); err != nil {
+	if wd.fees, err = g.paymentFees(ctx); err != nil {
 		return err
 	}
 	if wd.tip, err = hc.CurrentHeight(ctx); err != nil {
@@ -188,6 +188,15 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	}()
 	if *redeliver != "" {
 		return wd.redeliver(ctx, w, url, recipient, *redeliver)
+	}
+	// A payment held until it mines (fund -pay or fund -beef from a wallet
+	// paying from coin with no block yet) becomes free coin only once its
+	// proof is recorded: collected here, as a send or a read does, so a
+	// home that only funds and withdraws does not keep it for good.
+	if g.collectHeld(ctx, h.e.Pool, chain, hc) > 0 && h.root.KeepPayments(h.e.Pool.UnprovenTxids()) {
+		if err := h.root.Save(); err != nil {
+			return err
+		}
 	}
 	if *yes {
 		// A withdrawal a stopped run recorded and did not send is sent

@@ -147,7 +147,7 @@ func (g *global) fundFromWallet(ctx context.Context, flag string, sats uint64, m
 		}
 		return fmt.Errorf("the wallet paid in %s, and it was not taken (%w): take it with bbox fund -txid %s once it has a block", p.Txid, err, p.Txid)
 	}
-	g.say("paid by the wallet at %s", url)
+	g.say("paid by the wallet at %s in %s", url, p.Txid)
 	if err := g.pool(e, im); err != nil {
 		return err
 	}
