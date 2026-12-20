@@ -645,6 +645,7 @@ func (g *global) importPayment(ctx context.Context, txid string) error {
 	if err != nil {
 		return g.importError(e, txid, err)
 	}
+	g.dropSpent(ctx, chain, im)
 	return g.pool(e, im)
 }
 
@@ -694,6 +695,13 @@ func (g *global) importBEEF(ctx context.Context, path string, minedOnly bool) er
 	if err != nil {
 		return g.importError(e, "in the BEEF", err)
 	}
+	// fund -beef looks nothing up to take the payment; with a chain view
+	// configured, it still leaves out an output already spent.
+	if g.cfg.ChainSpec() != "" {
+		if chain, err := g.chain(hc); err == nil {
+			g.dropSpent(ctx, chain, im)
+		}
+	}
 	return g.pool(e, im)
 }
 
@@ -711,6 +719,25 @@ func (g *global) importError(e *homeWallet, what string, err error) error {
 		return refused("payment %s is not mined and spends a transaction with no proof: wait for its block and import it again", what)
 	}
 	return fmt.Errorf("payment %s: %w", what, err)
+}
+
+// dropSpent leaves out of an import every output the chain view shows
+// spent: a payment imported again after its coin was spent, or one a
+// wallet spent before handing it over, would put a coin in the pool that
+// every later spend of it fails on. An output the view cannot answer for
+// is kept.
+func (g *global) dropSpent(ctx context.Context, chain nodeapi.Chain, im *bwallet.Import) {
+	kept := im.Outputs[:0]
+	for _, o := range im.Outputs {
+		by, err := chain.Spender(ctx, o.TxID, o.Vout)
+		if err == nil && by != "" {
+			g.say("output %s is spent by %s already: not added to the pool", o.Outpoint(), by)
+			im.Sats -= o.Satoshis
+			continue
+		}
+		kept = append(kept, o)
+	}
+	im.Outputs = kept
 }
 
 // pool adds an imported payment's outputs to the pool.

@@ -120,6 +120,9 @@ a proof your headers hold and its scripts verify against them; its coin is
 spendable once it mines. `-mined-only` (`fund_mined_only = true`) refuses
 it instead.
 
+`fund -txid`, and `fund -beef` when `chain` is set, leave out an output the
+chain view shows spent already, and say so.
+
 The home (mode 0700) holds the identity key (`identity.json`), the coin
 pool (`wallet.json`, basket `bbox fund`), the state (`state.json`), a
 lock (`lock`): one command that writes it at a time, and a lease (`lease`):
@@ -512,12 +515,20 @@ while two independent chain views, mempool included, each show every coin
 unspent and do not know the payment (spec section 10): `chain`, and
 `reclaim_chain` (or `-reclaim-chain SPEC`), another node or WhatsOnChain.
 With no second view the command refuses and says how to add one;
-`-one-source` relies on `chain` alone and warns. A view that cannot say
+`-one-source` relies on `chain` alone and warns. The second view must reach
+other backends than `chain` for spends and known transactions: the two are
+compared by host and port, lowercased, with each host name resolved to its
+addresses, so the same node spelled another way (a trailing slash,
+`localhost` for `127.0.0.1`, a list that starts with `chain`'s backend) is
+refused. A view that cannot say
 whether it knows the payment refuses the reclaim. A missing receipt is
 never the evidence. A coin spent by a third transaction means the payment
-can never mine: its held change is released, and nothing is reclaimed.
-A reclaim that mined is done: running it again does nothing, and its
-output joins the pool only while the chain shows it unspent. The payment's change, held in the pool until the
+can never mine: nothing is reclaimed, and its held change is released once
+both views say so (views that disagree release nothing).
+A reclaim that mined is done once the chain answers whether its output is
+spent: running it again then does nothing, and its output joins the pool
+only while the chain shows it unspent. A chain view that cannot answer
+leaves the reclaim open for the next run. The payment's change, held in the pool until the
 payment mined, is released, and the reclaim's output joins the pool once
 it mines. With txids, only those envelopes; with none, every payment the
 home sent that may be reclaimed now. A payment the recipient took is
