@@ -33,8 +33,8 @@ until 1.0, a minor release may change the configuration.
   home's one pool, with change back to it.
 - `send` takes its recipient as `OFFICE/KEY` too.
 - `keys` prints every key the home acts under and its label.
-- `read -raw TXID` writes the exact bytes of one message's body, to a file
-  or a pipe (it refuses a terminal).
+- `read -raw TXID` writes the exact bytes of one message's body, to a file,
+  a pipe or the null device (it refuses a terminal).
 - `list` and `read` read as every key the home holds that a message may be
   to (its identity, the office's key, each recipient's key); `-to KEY` reads
   as one. `ack` acknowledges as the key an envelope was read as, and `drop`
@@ -49,12 +49,18 @@ until 1.0, a minor release may change the configuration.
 - `reclaim`: a payment the recipient did not take is spent back to the
   home an hour after its envelope expired, when the chain view shows its
   coins unspent and does not know it, and its held change is released
-  (spec section 10). The envelope's record keeps the payment and its
+  (spec section 10). Two independent chain views must agree (`chain` and
+  the new `reclaim_chain`, or `-reclaim-chain`); `-one-source` relies on
+  one, with a warning. The envelope's record keeps the payment and its
   coins for this.
 - Configuration key `send_from` (`relationship` or `identity`).
 
 ### Changed
 
+- A submission the leg refuses counts as already known only when the chain
+  view says it knows the transaction, or the leg says "already in
+  mempool", "already known" or "txn-already"; any other "already" was
+  taken for known before.
 - `read` marks every cut it makes: a line wider than 512 columns, or a
   message past 200 lines, ends with a marker naming `read -raw`. It cut
   such a line silently before, so a long base64 line read as whole was

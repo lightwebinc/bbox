@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -43,23 +45,74 @@ func TestReclaim(t *testing.T) {
 	h.want(h.run("alice", "", "reclaim", tx), exitRefused, "more than an hour after its envelope expires")
 	// Expired, but not an hour ago.
 	h.expireSent("alice", time.Now().Add(-30*time.Minute).Unix())
-	if r := h.run("alice", "", "reclaim"); !strings.Contains(r.stdout, "not yet") {
+	if r := h.run("alice", "", "reclaim", "-one-source"); !strings.Contains(r.stdout, "not yet") {
 		t.Fatalf("a reclaim within the hour:\n%s\n%s", r.stdout, r.stderr)
 	}
 
 	h.expireSent("alice", time.Now().Add(-2*time.Hour).Unix())
-	r := h.must("alice", "", "reclaim")
+	// One chain view is refused: two must agree, or -one-source.
+	h.want(h.run("alice", "", "reclaim"), exitUsage, "needs a second, independent chain view")
+	h.want(h.run("alice", "", "reclaim", "-reclaim-chain", "asset:"+h.chainS.URL), exitUsage, "is the chain view itself")
+	second := httptest.NewServer(h.chain)
+	t.Cleanup(second.Close)
+	r := h.must("alice", "", "reclaim", "-reclaim-chain", "asset:"+second.URL)
 	if !strings.Contains(r.stdout, "reclaimed the payment of "+tx) || !strings.Contains(r.stdout, "of held change released") {
 		t.Fatalf("reclaim:\n%s\n%s", r.stdout, r.stderr)
 	}
 	if after := len(h.poolCoins("alice")); after != before {
 		t.Fatalf("pool %d coin(s) after the reclaim, %d before: the held change goes and the reclaim's output comes", after, before)
 	}
-	if r := h.must("alice", "", "reclaim", tx); !strings.Contains(r.stdout, "reclaimed the payment of "+tx) {
-		t.Fatalf("a second reclaim finishes the recorded one again:\n%s\n%s", r.stdout, r.stderr)
+	if r := h.must("alice", "", "reclaim", tx, "-one-source"); !strings.Contains(r.stdout, "reclaimed already") {
+		t.Fatalf("a second reclaim:\n%s\n%s", r.stdout, r.stderr)
 	}
 	if r := h.run("bob", "", "internalize", tx); r.code == 0 {
 		t.Fatalf("bob took a reclaimed payment:\n%s\n%s", r.stdout, r.stderr)
+	}
+
+	// The reclaim's coin is spent by a send; a reclaim run again, even one
+	// that lost its done marker, does not put it back.
+	var reclaim string
+	h.editState("alice", func(st map[string]any) {
+		for _, k := range st["keys"].(map[string]any) {
+			sent, _ := k.(map[string]any)["sent"].([]any)
+			for _, e := range sent {
+				if id, ok := e.(map[string]any)["reclaimed"].(string); ok {
+					reclaim = id
+				}
+			}
+		}
+	})
+	coin := reclaim + ".0"
+	if !h.poolCoins("alice")[coin] {
+		t.Fatalf("the reclaim's coin %s is not in the pool", coin)
+	}
+	g, _, _ := h.global("alice")
+	e, err := g.openWallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range e.Pool.Outputs() {
+		if o.Outpoint() != coin {
+			if _, err := e.Pool.Remove(o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	h.send("alice", bob, "spends the reclaimed coin", "-identity")
+	if h.poolCoins("alice")[coin] {
+		t.Fatalf("the send did not spend %s", coin)
+	}
+	h.editState("alice", func(st map[string]any) {
+		for _, k := range st["keys"].(map[string]any) {
+			sent, _ := k.(map[string]any)["sent"].([]any)
+			for _, e := range sent {
+				delete(e.(map[string]any), "reclaimDone")
+			}
+		}
+	})
+	h.must("alice", "", "reclaim", tx, "-one-source")
+	if h.poolCoins("alice")[coin] {
+		t.Fatalf("a reclaim run again put the spent coin %s back in the pool", coin)
 	}
 }
 
@@ -75,7 +128,19 @@ func TestReclaimTaken(t *testing.T) {
 	h.must("bob", "", "read", tx)
 	h.must("bob", "", "internalize", tx)
 	h.expireSent("alice", time.Now().Add(-2*time.Hour).Unix())
-	if r := h.must("alice", "", "reclaim"); !strings.Contains(r.stdout, "the recipient took the payment") {
+	if r := h.must("alice", "", "reclaim", "-one-source"); !strings.Contains(r.stdout, "the recipient took the payment") {
 		t.Fatalf("reclaim of a taken payment:\n%s\n%s", r.stdout, r.stderr)
+	}
+}
+
+// TestIsTerminalNullDevice: -raw may write to the null device.
+func TestIsTerminalNullDevice(t *testing.T) {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer func() { _ = f.Close() }()
+	if isTerminal(f) {
+		t.Fatal("the null device is taken for a terminal")
 	}
 }

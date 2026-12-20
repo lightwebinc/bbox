@@ -26,6 +26,13 @@ const ReclaimAfter = 3600
 // shows its coins spent by the payment, or knows the payment.
 var ErrPaymentTaken = errors.New("the recipient took the payment")
 
+// ErrReclaimed is a reclaim of a payment reclaimed already.
+var ErrReclaimed = errors.New("the payment is reclaimed already")
+
+// ErrOneSource is a reclaim with one chain view: a reclaim is recorded
+// only when two independent views agree (the plurality-of-sources rule).
+var ErrOneSource = errors.New("a reclaim needs a second, independent chain view to agree that the payment's coins are unspent and the payment unknown: set reclaim_chain (or -reclaim-chain) to another node or WhatsOnChain, or pass -one-source to rely on one view")
+
 // ErrNoPaymentRecord is a reclaim of a payment sent before this version
 // recorded the coins it spends.
 var ErrNoPaymentRecord = errors.New("the payment was sent before bbox 0.11.0 recorded the coins it spends, so this command cannot reclaim it")
@@ -56,9 +63,16 @@ type Reclaimed struct {
 // is sent, and a recorded one is sent again. Once it mines, the payment's
 // change, held in the pool until the payment mined, leaves the pool, and
 // the reclaim's own output joins it.
-func (e *Engine) Reclaim(ctx context.Context, s *state.Sent) (*Reclaimed, error) {
+//
+// views are the chain views that must each agree before a reclaim is
+// recorded: the engine's own, and every one given. With none given the
+// reclaim is refused (ErrOneSource) unless oneSource is set.
+func (e *Engine) Reclaim(ctx context.Context, s *state.Sent, views []nodeapi.Chain, oneSource bool) (*Reclaimed, error) {
 	if s.PaymentTxid == "" {
 		return nil, fmt.Errorf("envelope %s carries no payment", s.Txid)
+	}
+	if s.ReclaimDone {
+		return nil, ErrReclaimed
 	}
 	payer := e.NewPayer()
 	if s.Reclaimed == "" {
@@ -72,8 +86,13 @@ func (e *Engine) Reclaim(ctx context.Context, s *state.Sent) (*Reclaimed, error)
 		if uint64(e.Now().Unix()) <= at { //nolint:gosec // a clock after 1970
 			return nil, &EarlyError{At: at}
 		}
-		if err := e.unspent(ctx, s); err != nil {
-			return nil, err
+		if len(views) == 0 && !oneSource {
+			return nil, ErrOneSource
+		}
+		for _, v := range append([]nodeapi.Chain{e.Legs.Chain}, views...) {
+			if err := e.unspent(ctx, s, v); err != nil {
+				return nil, err
+			}
 		}
 		tx, err := e.reclaimTx(ctx, payer, s)
 		if err != nil {
@@ -94,24 +113,26 @@ func (e *Engine) Reclaim(ctx context.Context, s *state.Sent) (*Reclaimed, error)
 	}
 	mp, height, err := e.Legs.Chain.Proof(ctx, s.Reclaimed)
 	if err != nil {
-		if err := e.Legs.Settler.Submit(ctx, tx); err != nil && !alreadyKnown(err) {
+		if err := e.Legs.Settler.Submit(ctx, tx); err != nil && !e.knownAfter(ctx, tx, err) {
 			return nil, e.reclaimRefused(ctx, s, err)
 		}
 		if mp, height, err = payer.Await(ctx, "reclaim", tx); err != nil {
 			return nil, e.reclaimRefused(ctx, s, err)
 		}
 	}
-	var released uint64
-	for _, o := range e.Pool.Outputs() {
-		if o.TxID == s.PaymentTxid {
-			if ok, err := e.Pool.Remove(o); err != nil {
-				return nil, err
-			} else if ok {
-				released += o.Satoshis
-			}
-		}
+	released := e.releaseChange(s)
+	// The reclaim's output joins the pool once, and only while the chain
+	// shows it unspent: a run that stopped after the pool took it, and
+	// before ReclaimDone was saved, must not put back a coin spent since.
+	if by, err := e.Legs.Chain.Spender(ctx, s.Reclaimed, 0); err == nil && by == "" {
+		payer.Change(tx, height, mp)
+	} else {
+		e.note("reclaim %s: its output is not added to the pool again (the chain shows it spent, or cannot say)", short(s.Reclaimed))
 	}
-	payer.Change(tx, height, mp)
+	s.ReclaimDone = true
+	if err := e.St.Save(); err != nil {
+		return nil, err
+	}
 	var sats uint64
 	for _, o := range tx.Outputs {
 		sats += o.Satoshis
@@ -122,21 +143,24 @@ func (e *Engine) Reclaim(ctx context.Context, s *state.Sent) (*Reclaimed, error)
 // unspent holds a reclaim to the chain: every coin of the payment unspent,
 // and the payment unknown, mempool included. Only those answers are
 // evidence; a view that cannot say leaves the payment alone.
-func (e *Engine) unspent(ctx context.Context, s *state.Sent) error {
+func (e *Engine) unspent(ctx context.Context, s *state.Sent, view nodeapi.Chain) error {
 	for _, c := range s.PaymentCoins {
-		by, err := e.Legs.Chain.Spender(ctx, c.TxID, c.Vout)
+		by, err := view.Spender(ctx, c.TxID, c.Vout)
 		switch {
 		case err != nil:
 			return fmt.Errorf("the chain view cannot say whether coin %s is spent (%w): nothing is reclaimed", c.Outpoint(), err)
 		case by == s.PaymentTxid:
 			return ErrPaymentTaken
 		case by != "":
-			return fmt.Errorf("coin %s is spent by %s, not by the payment: nothing to reclaim", c.Outpoint(), short(by))
+			// The payment can never mine now: its change, held in the
+			// pool until it did, is released.
+			released := e.releaseChange(s)
+			return fmt.Errorf("coin %s is spent by %s, not by the payment: nothing to reclaim; the payment's held change (%d sat) is released", c.Outpoint(), short(by), released)
 		}
 	}
-	ks, ok := e.Legs.Chain.(nodeapi.KnownSource)
+	ks, ok := view.(nodeapi.KnownSource)
 	if !ok {
-		return nil
+		return errors.New("the chain view cannot say whether it knows a transaction: nothing is reclaimed")
 	}
 	known, err := ks.Known(ctx, s.PaymentTxid)
 	switch {
@@ -146,6 +170,20 @@ func (e *Engine) unspent(ctx context.Context, s *state.Sent) error {
 		return ErrPaymentTaken
 	}
 	return nil
+}
+
+// releaseChange takes the payment's held change out of the pool and
+// answers its value.
+func (e *Engine) releaseChange(s *state.Sent) uint64 {
+	var released uint64
+	for _, o := range e.Pool.Outputs() {
+		if o.TxID == s.PaymentTxid {
+			if ok, err := e.Pool.Remove(o); err == nil && ok {
+				released += o.Satoshis
+			}
+		}
+	}
+	return released
 }
 
 // reclaimTx spends the payment's coins to the home's fund key, paying its

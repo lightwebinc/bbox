@@ -971,8 +971,22 @@ func short(txid string) string {
 	return txid
 }
 
-// alreadyKnown reports a node's answer for a transaction it already holds.
+// alreadyKnown reports a node's answer for a transaction it already holds:
+// only the answers that say so, never any error that says "already".
 func alreadyKnown(err error) bool {
 	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "already")
+	return strings.Contains(s, "already in mempool") || strings.Contains(s, "already known") ||
+		strings.Contains(s, "txn-already")
+}
+
+// knownAfter reports whether a submission that failed with err was of a
+// transaction the network already holds: the chain view, when it can say,
+// decides; otherwise only a leg's answer that names it known.
+func (e *Engine) knownAfter(ctx context.Context, tx *transaction.Transaction, err error) bool {
+	if ks, ok := e.Legs.Chain.(nodeapi.KnownSource); ok {
+		if known, kerr := ks.Known(ctx, tx.TxID().String()); kerr == nil {
+			return known
+		}
+	}
+	return alreadyKnown(err)
 }

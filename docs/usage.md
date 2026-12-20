@@ -506,9 +506,16 @@ reclaimed the payment of 41c7...0e9d: 77aa...31b2 mined at height 1733, 4900 sat
 
 A payment the recipient never took is spent back to the home's fund key,
 once more than an hour has passed since its envelope expired, and only
-while the chain view, mempool included, shows each of its coins unspent
-and does not know the payment (spec section 10). A missing receipt is
-never the evidence. The payment's change, held in the pool until the
+while two independent chain views, mempool included, each show every coin
+unspent and do not know the payment (spec section 10): `chain`, and
+`reclaim_chain` (or `-reclaim-chain SPEC`), another node or WhatsOnChain.
+With no second view the command refuses and says how to add one;
+`-one-source` relies on `chain` alone and warns. A view that cannot say
+whether it knows the payment refuses the reclaim. A missing receipt is
+never the evidence. A coin spent by a third transaction means the payment
+can never mine: its held change is released, and nothing is reclaimed.
+A reclaim that mined is done: running it again does nothing, and its
+output joins the pool only while the chain shows it unspent. The payment's change, held in the pool until the
 payment mined, is released, and the reclaim's output joins the pool once
 it mines. With txids, only those envelopes; with none, every payment the
 home sent that may be reclaimed now. A payment the recipient took is

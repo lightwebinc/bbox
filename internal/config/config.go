@@ -62,6 +62,10 @@ type Config struct {
 	// default), a key kept for each recipient, or SendFromIdentity, the
 	// home's identity key.
 	SendFrom string
+	// ReclaimChain is a second chain view, independent of Chain, that
+	// must agree before reclaim spends a payment's coins back (nodeapi
+	// ParseChain form).
+	ReclaimChain string
 	// Box is the box an envelope goes to when send names none, and the
 	// box list and read ask about when they name none; empty asks about
 	// every box.
@@ -287,7 +291,7 @@ const (
 // Keys is the file grammar's key list, in lexicographic order. A key not in
 // it is an error: a misspelt key that was silently ignored would leave a
 // setting at its default with no sign that the file was ever read.
-var Keys = []string{"accept_payer_limit", "accept_threshold_sats", "accept_total_limit", "accept_watch", "accept_window", "arcade_key", "asset", "box", "chain", "facade", "fee_dust", "fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "fund_mined_only", "header_token", "header_url", "history_host", "home", "host_id", "hosts", "mode", "network", "object_bound", "office", "originator", "quorum", "rpc", "rpc_pass", "rpc_user", "send_from", "settle", "timeout", "tree_count", "woc_key", "woc_rate"}
+var Keys = []string{"accept_payer_limit", "accept_threshold_sats", "accept_total_limit", "accept_watch", "accept_window", "arcade_key", "asset", "box", "chain", "facade", "fee_dust", "fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "fund_mined_only", "header_token", "header_url", "history_host", "home", "host_id", "hosts", "mode", "network", "object_bound", "office", "originator", "quorum", "reclaim_chain", "rpc", "rpc_pass", "rpc_user", "send_from", "settle", "timeout", "tree_count", "woc_key", "woc_rate"}
 
 // ErrUnknownKey reports a key the grammar does not define.
 var ErrUnknownKey = errors.New("config: unknown key")
@@ -489,6 +493,8 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 			c.FundMinedOnly = b
 		case "header_token":
 			c.HeaderToken = v
+		case "reclaim_chain":
+			c.ReclaimChain = v
 		case "send_from":
 			if v != SendFromRelationship && v != SendFromIdentity {
 				return c, fmt.Errorf("config: send_from must be %s or %s, got %q", SendFromRelationship, SendFromIdentity, v)
