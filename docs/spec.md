@@ -444,9 +444,17 @@ beside the home's identity key, from the home's wallet with bcommon
 
 A key's carriers spend its own funding trees (section 6.3); the fee inputs
 of those trees and of its sweeps come from the home's one coin pool, and
-change goes back to it. Only the wallet that holds the root makes a key
-again, from the label alone, so a home that is lost loses the list of
-labels and nothing else.
+change goes back to it. A key ties nothing to another key or to the
+identity key, but its trees' fee inputs and change do: they are locked to
+the home's one fund key, and every carrier carries its tree, so two
+recipients who compare can tie one sender's keys together.
+
+Only the wallet that holds the root makes a key again, and only from its
+label. A home that is lost loses the labels, and with a relationship's
+label (which names the recipient) the key itself, unless the principal's
+sealed index holds it (bcommon `principal`): the reference client queues
+every key it makes for that index, and queues again any key missing from
+it.
 
 The labels are frozen: another label makes another key, and an office or a
 relationship already used under the old one is stranded.

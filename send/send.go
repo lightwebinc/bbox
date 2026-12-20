@@ -599,6 +599,7 @@ func (e *Engine) Envelope(ctx context.Context, l Letter) (sent *state.Sent, err 
 		Expires: l.Expires, Tree: tree.TxID().String(), Vout: vout}
 	if l.Pay != nil {
 		s.Paid, s.PaymentTxid = l.Pay.Sats, l.Pay.Tx.TxID().String()
+		s.PaymentRaw, s.PaymentCoins = l.Pay.Tx.Hex(), append([]bwallet.Output(nil), l.Pay.coins...)
 	}
 	p := state.Pending{Kind: state.KindEnvelope, Office: l.Office, Txid: txid, Beef: hex.EncodeToString(beef),
 		To: s.To, Box: l.Box, Created: l.Created}
@@ -706,7 +707,11 @@ func (e *Engine) Payment(ctx context.Context, toHex string, sats uint64) (*Pay, 
 	m.Set("beef", base64.StdEncoding.EncodeToString(beef))
 	m.Set("derivationPrefix", prefix)
 	m.Set("outputs", []any{out})
-	return &Pay{Member: m, Tx: tx, Sats: sats, payer: payer}, nil
+	var coins []bwallet.Output
+	if c, ok := payer.Reserved(fee); ok {
+		coins = append(coins, c)
+	}
+	return &Pay{Member: m, Tx: tx, Sats: sats, payer: payer, coins: coins}, nil
 }
 
 // Pay is a payment built for an envelope and not yet sent: its fee coin is
@@ -718,6 +723,9 @@ type Pay struct {
 	Tx     *transaction.Transaction
 	Sats   uint64
 	payer  *producer.Payer
+	// coins are the pool coins the payment spends, kept with the envelope
+	// so its sender can reclaim them (Reclaim).
+	coins []bwallet.Output
 }
 
 // Abort gives the payment's fee coin back to the pool.

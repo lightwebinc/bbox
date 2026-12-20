@@ -145,8 +145,9 @@ spendable once it mines, which a later command notices by itself.
 answers it. Use it only in the development sandbox
 ([QUICKSTART.md](../QUICKSTART.md)).
 
-The office has a key of its own, which your wallet makes and nobody can tie
-to your identity: give senders the `send` line (`office/key`), or show it
+The office has a key of its own, which your wallet makes and which does
+not name your identity (the coins that pay for its messages come from your
+one pool, so a careful observer can still tie them to you): give senders the `send` line (`office/key`), or show it
 under your bfinger name with the `link` line. The hosts that carry the
 office you tell them out of band (or in a published profile). A host
 operator adds the `host` line to the host's configuration. `bbox keys` lists
@@ -236,7 +237,7 @@ once; they keep them, for as long as their policy says, for `history`.
 ## 8. Payments inside an envelope
 
 ```console
-$ bbox send 03a1...77c2 -m 'a coffee' -pay 5000 -identity
+$ bbox send 03a1...77c2 -m 'a coffee' -pay 5000
 $ bbox read 3f9a...c410               # as the recipient
 payment  5000 sat in 77d2...e1a0: acceptable until 2026-01-06T09:02:11Z; take it with bbox internalize 3f9a...c410
 $ bbox internalize 3f9a...c410
@@ -257,11 +258,13 @@ mines, the sender can still spend the coin elsewhere, and is entitled to
 an hour after `expires` (one day by default). A payment the sender
 double-spent is reported as reclaimed or double-spent (exit 1).
 
-For now a payment is taken only when it is to the recipient's identity key:
-send it with `-identity`, to the identity key the recipient gives you. A
-payment to an office's key, or to a key kept for one sender, is shown by
-`read` and refused by `internalize`, which says so; a later version takes
-it.
+A payment to an office's key, or to a key kept for one sender, is taken
+the same way, into the same pool.
+
+If you paid and the recipient never took the payment, `bbox reclaim` takes
+the coins back once more than an hour has passed since the envelope
+expired, provided the chain shows them unspent. It never acts on a missing
+receipt, only on the chain.
 
 ## 9. Priced questions
 

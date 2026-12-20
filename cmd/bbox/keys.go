@@ -39,11 +39,13 @@ func fromLabel(recipient []byte) (string, error) {
 }
 
 // persona is a key a home acts under: its identity, or one of its context
-// keys. Its signer signs records, trees and sweeps; st is its state.
+// keys. Its signer signs records, trees and sweeps; st is its state; e is
+// its wallet over the home's one pool, which takes a payment to it.
 type persona struct {
 	label  string // "" for the identity
 	signer *bwallet.Signer
 	st     *state.State
+	e      *bwallet.Embedded
 }
 
 // what names a persona in a line of output.
@@ -56,7 +58,7 @@ func (p *persona) what() string {
 
 // self is the home's identity as a persona.
 func (h *home) self() *persona {
-	return &persona{signer: h.e.Signer(), st: h.root}
+	return &persona{signer: h.e.Signer(), st: h.root, e: h.e}
 }
 
 // act makes p the persona the home's commands run under.
@@ -80,9 +82,16 @@ func (g *global) derive(ctx context.Context, h *home, label string) (*persona, e
 	if err != nil {
 		return nil, err
 	}
-	s := &bwallet.Signer{Interface: k.Wallet, Identity: k.Public, Originator: g.cfg.Originator,
+	// The key's own wallet shares the home's pool: a payment to the key
+	// is taken into it, locked to a key the context key derives.
+	e, err := bwallet.FromKey(k.Private, h.e.Pool, send.Profile)
+	if err != nil {
+		return nil, err
+	}
+	e.Originator, e.Mainnet = g.cfg.Originator, h.e.Mainnet
+	s := &bwallet.Signer{Interface: e, Identity: k.Public, Originator: g.cfg.Originator,
 		Mainnet: h.e.Mainnet, Profile: send.Profile}
-	p := &persona{label: label, signer: s, st: st}
+	p := &persona{label: label, signer: s, st: st, e: e}
 	if h.keys == nil {
 		h.keys = map[string]*persona{}
 	}
@@ -118,21 +127,76 @@ func (g *global) keyFor(ctx context.Context, h *home) func(string) (*bwallet.Sig
 	}
 }
 
-// index queues a unit for the principal's sealed index (bcommon principal,
-// borg's organization of one): bbox records the unit and its key in the
-// home, and borg's index verbs (-app-home) commit the queue. A failure is
-// a note: the unit is made whether or not the index has it.
-func (g *global) index(ctx context.Context, h *home, unit string, p *persona) {
-	err := func() error {
-		pr, err := principal.Ensure(ctx, principal.Options{Wallet: h.e, Originator: g.cfg.Originator, Home: g.cfg.Home})
-		if err != nil {
-			return err
-		}
-		return pr.Record(principal.Entry{App: LabelApp, Unit: unit, Key: p.signer.Identity.Compressed(), Label: p.label})
-	}()
-	if err != nil {
-		g.say("note: %s is not queued for the principal's index: %v", unit, err)
+// Index states of a context key in the principal's sealed index.
+const (
+	indexCommitted = "committed"
+	indexQueued    = "queued"
+)
+
+// indexKeys queues for the principal's sealed index (bcommon principal,
+// borg's organization of one) every context key of the home that is in
+// neither its queue nor its committed copy: bbox records the unit and its
+// key in the home, and borg's index verbs (-app-home) commit the queue.
+// Every command that spends runs it (with record set), so an entry a
+// failure left out is queued by the next one; doctor runs it without. It answers each key's state, by key: queued,
+// committed, or why it is not queued. A failure is a note: the unit is
+// made whether or not the index has it, and only the index makes its key
+// again after the home is lost.
+func (g *global) indexKeys(ctx context.Context, w *bwallet.Embedded, root *state.State, record bool) map[string]string {
+	keys := root.All()[1:]
+	out := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return out
 	}
+	fail := func(err error) map[string]string {
+		for _, k := range keys {
+			out[k.Identity] = err.Error()
+		}
+		return out
+	}
+	pr, err := principal.Ensure(ctx, principal.Options{Wallet: w, Originator: g.cfg.Originator, Home: g.cfg.Home})
+	if err != nil {
+		return fail(err)
+	}
+	committed, err := pr.Committed()
+	if err != nil {
+		return fail(err)
+	}
+	queued, err := pr.Queued()
+	if err != nil {
+		return fail(err)
+	}
+	has := func(es []principal.Entry, key string) bool {
+		for _, e := range es {
+			if hex.EncodeToString(e.Key) == key {
+				return true
+			}
+		}
+		return false
+	}
+	for _, k := range keys {
+		switch {
+		case has(committed, k.Identity):
+			out[k.Identity] = indexCommitted
+		case has(queued, k.Identity):
+			out[k.Identity] = indexQueued
+		case !record:
+			out[k.Identity] = "not queued"
+		default:
+			key, err := hex.DecodeString(k.Identity)
+			if err == nil {
+				_, unit := labelKind(k.Label)
+				err = pr.Record(principal.Entry{App: LabelApp, Unit: unit, Key: key, Label: k.Label})
+			}
+			if err != nil {
+				out[k.Identity] = err.Error()
+				g.say("note: %s is not queued for the principal's index: %v", k.Label, err)
+				continue
+			}
+			out[k.Identity] = indexQueued
+		}
+	}
+	return out
 }
 
 // labelKind is a recorded label's kind and unit, for listing.
@@ -144,24 +208,43 @@ func labelKind(label string) (kind, unit string) {
 	return parts[1], parts[2]
 }
 
-// readKeys are the keys a reading command reads as, compressed hex, from
-// the home's state: the one -to names, else the home's identity, the
-// office's key when the office is one this home made, and every key the
-// home keeps for one recipient (a reply comes to the key it was written
-// to, in whichever office its sender reads).
-func readKeys(root *state.State, office, to string) []string {
+// readAs is a key a reading command reads as, compressed hex, and the
+// office it reads in.
+type readAs struct {
+	key, office string
+}
+
+// readKeys are the keys a reading command reads as, from the home's state,
+// each with the office it is read in: the key -to names, else the home's
+// identity and the office's key, when the office is one this home made, in
+// office; and every key the home keeps for one recipient, in office and,
+// with across set (no -office given), in every other office it wrote in
+// under that key: a reply comes to the key it was written to, in
+// whichever office its sender reads.
+func readKeys(root *state.State, office, to string, across bool) []readAs {
 	if to != "" {
-		return []string{to}
+		return []readAs{{to, office}}
 	}
-	out := []string{root.Identity}
+	out := []readAs{{root.Identity, office}}
 	if label, err := officeLabel(office); err == nil {
 		if k := root.ByLabel(label); k != nil {
-			out = append(out, k.Identity)
+			out = append(out, readAs{k.Identity, office})
 		}
 	}
 	for _, k := range root.All()[1:] {
-		if kind, _ := labelKind(k.Label); kind == KindFrom {
-			out = append(out, k.Identity)
+		if kind, _ := labelKind(k.Label); kind != KindFrom {
+			continue
+		}
+		out = append(out, readAs{k.Identity, office})
+		if !across {
+			continue
+		}
+		seen := map[string]bool{office: true}
+		for _, s := range k.Sent {
+			if !seen[s.Office] {
+				seen[s.Office] = true
+				out = append(out, readAs{k.Identity, s.Office})
+			}
 		}
 	}
 	return out

@@ -133,7 +133,57 @@ func TestContextKeysConversation(t *testing.T) {
 // A payment to a context key is read and shown, and not taken into the
 // pool: that waits on bcommon (the purse holds the home's identity only).
 // A payment to the identity is still taken. -identity sends as before.
-func TestContextKeyPaymentWaits(t *testing.T) {
+// TestContextKeyPayment: a payment to an office's key is internalized
+// into the home's pool, locked to a key the office key derives, and the
+// home spends that coin later like any other.
+func TestContextKeyPayment(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	alice := h.identity("alice")
+	h.identity("bob")
+	r := h.must("bob", "", "office", "new", "post")
+	office := officeLine.FindStringSubmatch(r.stdout)[1]
+	okey := keyLine.FindStringSubmatch(r.stdout)[1]
+	h.a.Carry(office)
+	h.b.Carry(office)
+	h.env["BBOX_OFFICE"] = office
+
+	tx := h.send("alice", office+"/"+okey, "a coffee", "-pay", "5000")
+	h.must("bob", "", "read", tx)
+	if r := h.must("bob", "", "internalize", tx, "-no-ack"); !strings.Contains(r.stdout, "internalized 5000 sat from") {
+		t.Fatalf("internalize to the office key:\n%s\n%s", r.stdout, r.stderr)
+	}
+
+	// Leave only the coin the payment brought, so the next spend must
+	// sign with the office key's derivation.
+	g, _, _ := h.global("bob")
+	e, err := g.openWallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paid int
+	var coin string
+	for _, o := range e.Pool.Outputs() {
+		if o.Derivation != nil && o.Derivation.OwnerHex == okey {
+			paid++
+			coin = o.Outpoint()
+			continue
+		}
+		if _, err := e.Pool.Remove(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if paid != 1 {
+		t.Fatalf("%d coin(s) owned by the office key in the pool, want 1: %+v", paid, e.Pool.Outputs())
+	}
+	h.send("bob", alice, "thanks", "-identity")
+	if h.poolCoins("bob")[coin] {
+		t.Fatalf("the coin %s the payment brought is still in the pool after a send it had to fund", coin)
+	}
+}
+
+func TestContextKeyPaymentAndIdentity(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	delete(h.env, "BBOX_SEND_FROM")
@@ -150,11 +200,95 @@ func TestContextKeyPaymentWaits(t *testing.T) {
 	if r := h.must("bob", "", "read", tx); !strings.Contains(r.stdout, "payment  5000 sat in ") {
 		t.Fatalf("read:\n%s\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("bob", "", "internalize", tx), exitUsage, "a payment to a context key cannot be taken into the pool yet")
-
 	tx2 := h.send("alice", bob, "to the identity", "-pay", "5000", "-identity")
 	h.must("bob", "", "read", tx2)
 	if r := h.must("bob", "", "internalize", tx2); !strings.Contains(r.stdout, "internalized 5000 sat from") {
 		t.Fatalf("internalize to the identity:\n%s\n%s", r.stdout, r.stderr)
 	}
+}
+
+// TestIndexRetried: a context key the principal's queue lost is flagged by
+// doctor and queued again by the next command that spends.
+func TestIndexRetried(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	h.identity("alice")
+	bob := h.identity("bob")
+	h.env["BBOX_OFFICE"] = h.newOffice("alice")
+	h.send("alice", bob, "hello")
+	if r := h.must("alice", "", "doctor"); !strings.Contains(r.stdout, "QUEUED for the principal's index") {
+		t.Fatalf("doctor after a send:\n%s", r.stdout)
+	}
+	queue, err := filepath.Glob(filepath.Join(h.dir, "alice", "borg-queue-*.json"))
+	if err != nil || len(queue) != 1 {
+		t.Fatalf("queue files %v, %v", queue, err)
+	}
+	if err := os.Remove(queue[0]); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.run("alice", "", "doctor"); !strings.Contains(r.stdout, "NOT IN the principal's index") {
+		t.Fatalf("doctor with the queue lost:\n%s", r.stdout)
+	}
+	h.send("alice", bob, "again")
+	if r := h.must("alice", "", "doctor"); !strings.Contains(r.stdout, "QUEUED for the principal's index") {
+		t.Fatalf("doctor after the next send:\n%s", r.stdout)
+	}
+}
+
+// TestReplyInAnotherOffice: a reply to the key a home keeps for one
+// recipient is read in the office the home wrote to, not only in the
+// configured one.
+func TestReplyInAnotherOffice(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	h.identity("alice")
+	h.identity("bob")
+	r := h.must("bob", "", "office", "new", "post")
+	post := officeLine.FindStringSubmatch(r.stdout)[1]
+	okey := keyLine.FindStringSubmatch(r.stdout)[1]
+	h.a.Carry(post)
+	h.b.Carry(post)
+	home := h.newOffice("alice")
+
+	h.send("alice", post+"/"+okey, "hello")
+	r = h.must("bob", "", "list", "-office", post)
+	from := regexp.MustCompile(`from ([0-9a-f]{66})`).FindStringSubmatch(r.stdout)
+	if from == nil {
+		t.Fatalf("bob's list:\n%s\n%s", r.stdout, r.stderr)
+	}
+	reply := h.send("bob", from[1], "hello back", "-office", post)
+	r = h.must("alice", "", "list")
+	if !strings.Contains(r.stdout, reply) {
+		t.Fatalf("alice's list in %s does not find the reply in %s:\n%s\n%s", home, post, r.stdout, r.stderr)
+	}
+	if r := h.must("alice", "", "read", reply); !strings.Contains(r.stdout, "hello back") {
+		t.Fatalf("alice's read:\n%s\n%s", r.stdout, r.stderr)
+	}
+	if r := h.run("alice", "", "list", "-office", home); strings.Contains(r.stdout, reply) {
+		t.Fatalf("-office names one office:\n%s", r.stdout)
+	}
+}
+
+// TestLongLine: a line wider than the terminal bound is cut visibly in the
+// default view, and read -raw writes the body whole.
+func TestLongLine(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.identity("alice")
+	bob := h.identity("bob")
+	h.newOffice("alice")
+	long := strings.Repeat("QUJD", 300) // 1200 columns of base64
+	body := "first\n" + long + "\nlast"
+	tx := h.send("alice", bob, body)
+	r := h.must("bob", "", "read", tx)
+	if strings.Contains(r.stdout, long) || !strings.Contains(r.stdout, "[line 2 cut at 512 columns; bbox read -raw "+tx) || !strings.Contains(r.stdout, "last") {
+		t.Fatalf("read:\n%s", r.stdout)
+	}
+	r = h.must("bob", "", "read", "-raw", tx)
+	if r.stdout != body {
+		t.Fatalf("read -raw wrote %d bytes, want the %d of the body", len(r.stdout), len(body))
+	}
+	h.want(h.run("bob", "", "read", "-raw"), exitUsage, "exactly one txid")
 }

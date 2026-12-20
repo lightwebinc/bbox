@@ -40,7 +40,7 @@ func (g *global) openPayee(ctx context.Context) (*payeecmd.Session, error) {
 		h.close()
 		return nil, err
 	}
-	p, err := g.purse(ctx, h, hc, 0)
+	p, err := g.purse(ctx, h, h.e, hc, 0)
 	if err != nil {
 		h.close()
 		return nil, err

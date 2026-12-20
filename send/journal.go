@@ -138,6 +138,13 @@ func addSpends(out map[string]bool, st *state.State) {
 	for i := range st.Sweeps {
 		raw(st.Sweeps[i].RawHex)
 	}
+	// A payment inside an envelope is never broadcast by its sender, so
+	// the node shows its coins unspent until the recipient takes it: they
+	// are spent by the record, not free to return.
+	for i := range st.Sent {
+		raw(st.Sent[i].PaymentRaw)
+		raw(st.Sent[i].ReclaimRaw)
+	}
 	for i := range st.Payments {
 		if tx, err := funding.Rebuild("", "", st.Payments[i].Beef); err == nil {
 			add(tx)

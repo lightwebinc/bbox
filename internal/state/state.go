@@ -310,6 +310,16 @@ type Sent struct {
 	// payment transaction, never broadcast by the sender.
 	Paid        uint64 `json:"paid,omitempty"`
 	PaymentTxid string `json:"paymentTxid,omitempty"`
+	// PaymentRaw is the payment transaction, hex, and PaymentCoins the
+	// pool coins it spends, as the pool held them: what a reclaim spends
+	// again (spec section 10). An envelope sent before 0.11.0 has neither.
+	PaymentRaw   string           `json:"paymentRaw,omitempty"`
+	PaymentCoins []bwallet.Output `json:"paymentCoins,omitempty"`
+	// Reclaimed is the transaction that spent the payment's coins back to
+	// the home after the envelope expired, and ReclaimRaw its bytes, hex:
+	// recorded before it is sent, so a run that stops sends it again.
+	Reclaimed  string `json:"reclaimed,omitempty"`
+	ReclaimRaw string `json:"reclaimRaw,omitempty"`
 	// Swept is the sweep that retracts it.
 	Swept string `json:"swept,omitempty"`
 }

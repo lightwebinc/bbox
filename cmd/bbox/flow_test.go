@@ -86,7 +86,8 @@ func TestPaymentInsideAnEnvelopeIsInternalized(t *testing.T) {
 		t.Fatalf("ack -all:\n%s\n%s", r.stdout, r.stderr)
 	}
 	_ = plain
-	h.must("bob", "", "ack", tx2)
+	h.want(h.run("bob", "", "ack", tx2), exitUsage, "not yet taken")
+	h.must("bob", "", "ack", tx2, "-force")
 	r = h.must("bob", "", "internalize", tx2)
 	if !strings.Contains(r.stderr, "using the carrier kept when it was read") || !strings.Contains(r.stdout, "internalized 3000 sat") {
 		t.Fatalf("internalize after ack:\n%s\n%s", r.stdout, r.stderr)

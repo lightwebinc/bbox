@@ -40,8 +40,11 @@ recipient may be given as OFFICE/KEY, the form an office's owner publishes
 (bbox office new, a bfinger link): the office is then that one.
 
 The envelope is from a key this home keeps for this recipient alone
-(bbox/from/<recipient>, made by the wallet), so two recipients cannot tell
-they hear from the same sender, and the recipient replies to that key.
+(bbox/from/<recipient>, made by the wallet): not the identity key, and not
+derivable from it, and the recipient replies to that key. Its funding trees
+are paid from the home's one pool, whose fund key every carrier's tree
+shows, so two recipients who compare can still tell they hear from one
+sender (docs/limits.md).
 -identity (or send_from = identity) sends from the home's identity key
 instead, as bbox 0.10 did.
 
@@ -152,15 +155,11 @@ func cmdSend(ctx context.Context, g *global, args []string) error {
 		if err != nil {
 			return err
 		}
-		fresh := h.root.ByLabel(label) == nil
 		p, err := g.derive(ctx, h, label)
 		if err != nil {
 			return err
 		}
 		h.act(p)
-		if fresh {
-			g.index(ctx, h, recipient, p)
-		}
 	}
 	eng, err := g.engine(ctx, h, *treeCount)
 	if err != nil {
@@ -285,19 +284,21 @@ func parseRefs(refs []string) ([]any, error) {
 	return out, nil
 }
 
-const ackHelp = `usage: bbox ack <txid>... [-all] [-office OFFICE]
+const ackHelp = `usage: bbox ack <txid>... [-all] [-office OFFICE] [-force]
 
 Acknowledge envelopes this identity has read (bbox read), with one receipt
 per 64 envelopes: every host that applies the receipt stops answering them
 to the free questions and keeps them, for as long as its policy says, for
 the priced history. -all acknowledges every envelope read and not yet
-acknowledged. A receipt is itself a carrier on one of this identity's
-funding outputs.`
+acknowledged. An envelope whose payment is not yet taken is left out, by
+txid as by -all, unless -force: internalize takes it and acknowledges it.
+A receipt is itself a carrier on one of this identity's funding outputs.`
 
 func cmdAck(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("ack", ackHelp)
 	all := fs.Bool("all", false, "every envelope read and not yet acknowledged")
 	office := fs.String("office", "", "with -all: only this office")
+	force := fs.Bool("force", false, "acknowledge an envelope whose payment is not taken")
 	treeCount := fs.Int("tree-count", g.cfg.TreeCount, "outputs of a new funding tree")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -347,7 +348,7 @@ func cmdAck(ctx context.Context, g *global, args []string) error {
 				if r.Paid > 0 && r.Internalized == "" {
 					// A recipient that internalizes acknowledges; -all leaves the
 					// envelope to internalize, which works after an ack too.
-					g.say("%s carries a payment of %d sat not yet taken: bbox internalize %s (it acknowledges), or ack it by txid", r.Txid, r.Paid, r.Txid)
+					g.say("%s carries a payment of %d sat not yet taken: bbox internalize %s (it acknowledges), or ack -force it by txid", r.Txid, r.Paid, r.Txid)
 					continue
 				}
 				add(st, r)
@@ -362,6 +363,9 @@ func cmdAck(ctx context.Context, g *global, args []string) error {
 		var found bool
 		for _, st := range h.root.All() {
 			if r := st.ReceivedByTxid(id); r != nil {
+				if r.Paid > 0 && r.Internalized == "" && r.Accepted == "" && !*force {
+					return usage("%s carries a payment of %d sat not yet taken: bbox internalize %s takes it and acknowledges it; ack -force acknowledges it without", termsafe.Abbrev(id), r.Paid, termsafe.Abbrev(id))
+				}
 				add(st, r)
 				found = true
 				break

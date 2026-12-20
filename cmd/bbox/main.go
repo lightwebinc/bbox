@@ -62,6 +62,8 @@ sending:
                                and publish it, from a key kept for that recipient;
                                -pay SATS puts a payment inside, -ref adds a reference
   drop <txid>... | -tree TXID  retract sent envelopes by sweeping their funding outputs
+  reclaim [txid...]            take back the coins of a payment the recipient did not
+                               take, an hour after its envelope expired
 
 reading (the recipient is the office's key for an office this home made, a
 key of this home -to names, else the home's identity):
@@ -183,6 +185,7 @@ func init() {
 		"ack":         cmdAck,
 		"doctor":      cmdDoctor,
 		"drop":        cmdDrop,
+		"reclaim":     cmdReclaim,
 		"fund":        cmdFund,
 		"history":     cmdHistory,
 		"init":        cmdInit,

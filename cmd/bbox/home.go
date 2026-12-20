@@ -313,6 +313,7 @@ func (g *global) engine(ctx context.Context, h *home, treeCount int) (*send.Engi
 // cannot reach a host must not keep a retraction from the chain.
 func (g *global) engineFor(ctx context.Context, h *home, treeCount int, lenient bool) (*send.Engine, error) {
 	g.finishOthers(ctx, h)
+	g.indexKeys(ctx, h.e, h.root, true)
 	return g.openEngine(ctx, h, h.me, treeCount, lenient)
 }
 
@@ -754,7 +755,7 @@ func cmdOffice(ctx context.Context, g *global, args []string) error {
 				return err
 			}
 			key = p.signer.IdentityHex()
-			g.index(ctx, h, office, p)
+			g.indexKeys(ctx, h.e, h.root, true)
 		}
 		_, _ = fmt.Fprintf(g.stdout, "office %s\ntopic  %s\nhost   BBOX_OFFICES=%s\n", office, topic, office)
 		if key != "" {
@@ -908,8 +909,19 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 					_, _ = fmt.Fprintf(out, "sweep       %s FAILED: %s; it retracts nothing (drop again to sweep its outputs)\n", sw.Txid, termsafe.Text(sw.Failed))
 				}
 			}
+			index := map[string]string{}
+			if len(st.Keys) > 0 {
+				index = g.indexKeys(ctx, e, st, false)
+			}
 			for _, k := range st.All()[1:] {
 				line := fmt.Sprintf("key         %s %s: %d envelope(s), %d receipt(s), %d sweep(s)", k.Label, k.Identity, len(k.Sent), len(k.Receipts), len(k.Sweeps))
+				switch ix := index[k.Identity]; ix {
+				case indexCommitted:
+				case indexQueued:
+					line += "; QUEUED for the principal's index, not committed: a lost home loses this key until borg's index verbs commit it"
+				default:
+					line += "; NOT IN the principal's index (" + ix + "): the next command that makes a key queues it"
+				}
 				if n := len(k.Outbox) + len(k.UnsettledTrees()); n > 0 {
 					line += fmt.Sprintf("; %d object(s) or tree(s) not finished, which the next send, ack or drop finishes", n)
 				}

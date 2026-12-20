@@ -16,3 +16,7 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 )
+
+// bcommon#119 (bwallet.FromKey), unreleased: drop this replace and require
+// the release that carries it before this merges.
+replace github.com/lightwebinc/bcommon => github.com/lightwebinc/bcommon v0.58.2-0.20261220163604-357badca3d00

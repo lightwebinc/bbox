@@ -25,32 +25,46 @@ until 1.0, a minor release may change the configuration.
     acknowledges as it in that office. `office list` prints each office's
     key.
   - a key per recipient (`bbox/from/<recipient>`): every envelope to one
-    recipient is from it, so two recipients cannot tell they hear from one
-    sender, and replies come to it.
+    recipient is from it, not from the identity key, and replies come to
+    it. Every key's funding trees are paid by the home's one fund key, so
+    two recipients who compare can still tell they hear from one sender
+    (docs/limits.md).
   Each key spends funding trees of its own and pays their fees from the
   home's one pool, with change back to it.
 - `send` takes its recipient as `OFFICE/KEY` too.
 - `keys` prints every key the home acts under and its label.
+- `read -raw TXID` writes the exact bytes of one message's body, to a file
+  or a pipe (it refuses a terminal).
 - `list` and `read` read as every key the home holds that a message may be
   to (its identity, the office's key, each recipient's key); `-to KEY` reads
   as one. `ack` acknowledges as the key an envelope was read as, and `drop`
   sweeps with the key whose tree it is. A command finishes work an earlier
   one left under any key first.
 - Each office and each recipient key is queued for the principal's sealed
-  index (bcommon `principal`; borg's `index` verbs commit it).
+  index (bcommon `principal`; borg's `index` verbs commit it). Every
+  command that spends queues a key that is missing, and `doctor` flags a
+  key that is only queued or not queued.
+- A payment to a context key is internalized as that key, into the one
+  pool (bcommon `bwallet.FromKey`).
+- `reclaim`: a payment the recipient did not take is spent back to the
+  home an hour after its envelope expired, when the chain view shows its
+  coins unspent and does not know it, and its held change is released
+  (spec section 10). The envelope's record keeps the payment and its
+  coins for this.
 - Configuration key `send_from` (`relationship` or `identity`).
 
 ### Changed
 
+- `read` marks every cut it makes: a line wider than 512 columns, or a
+  message past 200 lines, ends with a marker naming `read -raw`. It cut
+  such a line silently before, so a long base64 line read as whole was
+  wrong data.
+- `ack TXID` refuses an envelope whose payment is not taken, as `ack -all`
+  leaves it out; `ack -force` acknowledges it.
+- `list` and `read` with no `-office` read each key kept for a recipient
+  in every office the home wrote in under it, where a reply to it comes.
 - bcommon v0.58.1 (was v0.51.0), Go and the TypeScript host module alike.
   No change to what bbox accepts, sends or stores on a host.
-
-### Known gap
-
-- A payment to a context key is read and checked, and `internalize`
-  refuses it: bcommon's purse takes a payment for the home's identity only.
-  A paying sender writes with `-identity` until bcommon has an embedded
-  wallet over a key held in memory.
 
 ## 0.10.1 - 2026-12-16
 

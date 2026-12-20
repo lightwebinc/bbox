@@ -9,11 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	clients "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -201,33 +203,36 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 	}
 	// The keys of this home, read from its state, not derived: list needs
 	// neither the lock nor the wallet's HMAC.
-	var mine []string
+	var mine []readAs
 	if e, err := g.openWallet(); err == nil {
-		mine = []string{e.Signer().IdentityHex()}
+		mine = []readAs{{key: e.Signer().IdentityHex()}}
 		if st, err := send.LoadState(g.cfg.Home, e.Signer().IdentityHex()); err == nil {
 			off := *vf.office
 			if off == "" {
 				off = g.cfg.Office
 			}
-			mine = readKeys(st, off, "")
+			mine = readKeys(st, off, "", *vf.office == "")
 		}
 	}
 	if *vf.to != "" || len(mine) == 0 {
-		mine = []string{""}
+		mine = []readAs{{}}
 	}
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
 	var problem error
-	for _, key := range mine {
+	for _, ra := range mine {
 		var me []byte
-		if key != "" {
-			me, _ = hex.DecodeString(key)
+		if ra.key != "" {
+			me, _ = hex.DecodeString(ra.key)
 		}
 		v, err := g.resolve(vf, me)
 		if err != nil {
 			return err
+		}
+		if ra.office != "" {
+			v.office = ra.office
 		}
 		l, p := g.listing(ctx, rd, v)
 		if l == nil {
@@ -300,6 +305,7 @@ func (g *global) fill(ctx context.Context, rd *reader.Client, l *reader.Listing,
 }
 
 const readHelp = `usage: bbox read [txid...] [-box BOX | -from KEY] [-office OFFICE]
+       bbox read -raw TXID > FILE
 
 Read envelopes to this identity: every open envelope in the view, or the
 ones named. Each is checked as list checks it, then decrypted and checked
@@ -308,12 +314,16 @@ cannot be decrypted is shown as UNDECRYPTABLE, never as empty; a payment
 inside is checked (its shape, its timing, its outputs, its proof against
 the headers) and shown as acceptable or refused, and is taken into the
 wallet only by bbox internalize. Every field written by someone else is
-filtered before it reaches the terminal. What is read is recorded in the
-home, for ack and internalize.`
+filtered before it reaches the terminal, and bounded: a line wider than
+512 columns, or a message past 200 lines, is cut, and the cut is marked.
+-raw writes the exact bytes of one message's body and nothing else, for a
+file or a pipe (never a terminal). What is read is recorded in the home,
+for ack and internalize.`
 
 func cmdRead(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("read", readHelp)
 	vf := g.viewFlags(fs)
+	raw := fs.Bool("raw", false, "write the exact bytes of one message's body, and nothing else")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -321,6 +331,14 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 	for _, id := range pos {
 		if _, err := reader.Hash(id); err != nil {
 			return usage("%v", err)
+		}
+	}
+	if *raw {
+		if len(pos) != 1 {
+			return usage("read -raw takes exactly one txid")
+		}
+		if isTerminal(g.stdout) {
+			return usage("read -raw writes the message's bytes unfiltered: redirect it to a file or a pipe, not a terminal")
 		}
 	}
 	h, err := g.openHome()
@@ -332,15 +350,15 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 	if off == "" {
 		off = g.cfg.Office
 	}
-	keys := readKeys(h.root, off, *vf.to)
+	keys := readKeys(h.root, off, *vf.to, *vf.office == "")
 	rd, err := g.reader()
 	if err != nil {
 		return err
 	}
 	var problem, bad error
 	seen := map[string]bool{}
-	for _, key := range keys {
-		p, err := g.holding(ctx, h, key)
+	for _, ra := range keys {
+		p, err := g.holding(ctx, h, ra.key)
 		if err != nil {
 			return err
 		}
@@ -351,6 +369,9 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 		v, err := g.resolve(vf, p.signer.Identity.Compressed())
 		if err != nil {
 			return err
+		}
+		if ra.office != "" {
+			v.office = ra.office
 		}
 		l, lp := g.listing(ctx, rd, v)
 		if l == nil {
@@ -373,7 +394,16 @@ func cmdRead(ctx context.Context, g *global, args []string) error {
 		}
 		for _, it := range items {
 			m := reader.Open(ctx, p.signer.Interface, g.cfg.Originator, it, rd.Headers, time.Now())
-			g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
+			switch {
+			case !*raw:
+				g.printMessage(m, hostsOf(l, it.Txid, len(rd.Hosts)))
+			case m.Err != nil:
+				g.say("%s: the message is refused (%s): %v", it.Txid, boxrec.Reason(m.Err), m.Err)
+			case m.Plain.Body != nil:
+				if _, err := io.WriteString(g.stdout, *m.Plain.Body); err != nil {
+					return err
+				}
+			}
 			if m.Err != nil {
 				bad = refused("a message was refused by the recipient's checks")
 			}
@@ -440,7 +470,7 @@ func (g *global) printMessage(m *reader.Message, hosts string) {
 	}
 	_, _ = fmt.Fprintln(out)
 	if m.Plain.Body != nil {
-		body := termsafe.Text(*m.Plain.Body)
+		body := boundedBody(*m.Plain.Body, m.Item.Txid)
 		_, _ = fmt.Fprint(out, body)
 		if !strings.HasSuffix(body, "\n") {
 			_, _ = fmt.Fprintln(out)
@@ -452,7 +482,10 @@ func (g *global) printMessage(m *reader.Message, hosts string) {
 // purse is the home's wallet with the pool's payer, the settlement leg and
 // the header source: what internalize, history and payee settle pay and
 // take through.
-func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracker, maxPay uint64) (*purse.Purse, error) {
+//
+// w is the wallet a payment is taken as: the home's (h.e), or a context
+// key's over the same pool.
+func (g *global) purse(ctx context.Context, h *home, w *bwallet.Embedded, hc chaintracker.ChainTracker, maxPay uint64) (*purse.Purse, error) {
 	chain, err := g.chain(hc)
 	if err != nil {
 		return nil, err
@@ -480,7 +513,7 @@ func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracke
 		return &producer.Payer{Pool: h.e.Pool, Tip: tip, Keys: map[string]*bwallet.Signer{s.IdentityHex(): s},
 			KeyFor: g.keyFor(ctx, h), Settler: settler, Chain: chain, Fees: fees, Poll: poll, Note: g.say}
 	}
-	return &purse.Purse{Embedded: h.e, NewPayer: newPayer, Fees: fees, MaxPay: maxPay,
+	return &purse.Purse{Embedded: w, NewPayer: newPayer, Fees: fees, MaxPay: maxPay,
 		Settler: settler, Chain: chain, Headers: hc, Wait: 10 * time.Minute, Poll: poll}, nil
 }
 
@@ -536,14 +569,6 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 			}
 		}
 	}
-	if p0.label != "" {
-		// The pool takes a payment through bcommon's purse, which holds
-		// the identity it derives the payment's key for and authenticates
-		// as: today only the home's own (an embedded wallet opened from
-		// its home). A context key's payment waits for an embedded wallet
-		// over a key held in memory.
-		return usage("the envelope is to %s: a payment to a context key cannot be taken into the pool yet (bbox reads it; internalize needs bcommon's embedded wallet over a key in memory). Ask the sender to pay your identity key %s", p0.what(), h.root.Identity)
-	}
 	me := p0.signer.Identity.Compressed()
 	h.act(p0)
 	if r := h.st.ReceivedByTxid(pos[0]); r != nil && r.Internalized != "" {
@@ -577,12 +602,12 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		if err != nil {
 			return err
 		}
-		if it, err = rd.Verify(ctx, raw, kept.Office, boxrec.TxEnvelope, h.e.Signer().Identity.Compressed()); err != nil {
+		if it, err = rd.Verify(ctx, raw, kept.Office, boxrec.TxEnvelope, me); err != nil {
 			return refused("%s: the carrier kept when it was read does not verify now (%s): %v", pos[0], boxrec.Reason(err), err)
 		}
 		g.say("%s: no host answers it now; using the carrier kept when it was read", pos[0])
 	}
-	m := reader.Open(ctx, h.e, g.cfg.Originator, it, rd.Headers, time.Now())
+	m := reader.Open(ctx, p0.e, g.cfg.Originator, it, rd.Headers, time.Now())
 	switch {
 	case m.Err != nil:
 		return refused("%s: the message is refused (%s): %v", pos[0], boxrec.Reason(m.Err), m.Err)
@@ -592,7 +617,7 @@ func cmdInternalize(ctx context.Context, g *global, args []string) error {
 		return refused("%s: the payment is refused (%s): %v", pos[0], boxrec.Reason(m.PayErr), m.PayErr)
 	}
 	e := it.Envelope()
-	p, err := g.purse(ctx, h, rd.Headers, 0)
+	p, err := g.purse(ctx, h, p0.e, rd.Headers, 0)
 	if err != nil {
 		return err
 	}
@@ -846,7 +871,7 @@ func (g *global) askLimited(ctx context.Context, paid func() bool, watch *limitW
 // returns what was paid, answered or not: a payment that left this process
 // is made.
 func (g *global) ask(ctx context.Context, h *home, hc chaintracker.ChainTracker, base string, q map[string]string, maxSats uint64) ([]lookup.Output, uint64, error) {
-	p, err := g.purse(ctx, h, hc, maxSats)
+	p, err := g.purse(ctx, h, h.e, hc, maxSats)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1151,4 +1176,39 @@ func cmdTerms(ctx context.Context, g *global, args []string) error {
 		}
 	}
 	return nil
+}
+
+// boundedBody is a message's body as the terminal gets it: filtered, at
+// most termsafe.MaxLines lines of termsafe.MaxCols columns, with every cut
+// marked on the line it cuts and naming read -raw, which writes the body
+// whole. A cut is never silent: a cut line read as the whole line (a key,
+// a base64 blob) is wrong data.
+func boundedBody(body, txid string) string {
+	lines := strings.Split(body, "\n")
+	var b strings.Builder
+	for i, line := range lines {
+		if i >= termsafe.MaxLines-1 && i < len(lines)-1 {
+			fmt.Fprintf(&b, "[cut: %d more line(s); bbox read -raw %s > FILE writes the message whole]\n", len(lines)-i, txid)
+			break
+		}
+		clean := termsafe.Text(line)
+		b.WriteString(clean)
+		if utf8.RuneCountInString(clean) >= termsafe.MaxCols && utf8.RuneCountInString(line) > termsafe.MaxCols {
+			fmt.Fprintf(&b, " [line %d cut at %d columns; bbox read -raw %s > FILE writes the message whole]", i+1, termsafe.MaxCols, txid)
+		}
+		if i < len(lines)-1 {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// isTerminal reports whether w is a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

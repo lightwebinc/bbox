@@ -53,9 +53,10 @@ variables.
 | `office list` | yes | nothing | the offices this home created |
 | `send <recipient> [box]` | yes | `office`; `facade` (plane) or `hosts` (unicast); `settle`, `chain`, `header_url` (defaults on main and test) | seals a message, with an optional payment and references, and publishes it |
 | `drop <txid>...` | yes | as `send` | retracts sent envelopes: sweeps their funding outputs, and publishes the sweep once it mines. Work an earlier command left unfinished does not stop it |
+| `reclaim [txid...]` | yes | as `send` | spends the coins of a payment the recipient did not take back to the home, more than an hour after its envelope expired, and releases its held change |
 | `list` | optional | `office`, `hosts`, `header_url` | the open envelopes in the inbox, one box or from one sender, from every host, compared; `-fill` copies an envelope a host lacks across to it |
-| `read [txid...]` | yes | as `list` | verifies, decrypts and prints envelopes, and records them for `ack` and `internalize` |
-| `ack <txid>...` | yes | as `send` | acknowledges envelopes read, one receipt per 64 |
+| `read [txid...]` | yes | as `list` | verifies, decrypts and prints envelopes, and records them for `ack` and `internalize`; `-raw TXID` writes one body's exact bytes to a file or pipe |
+| `ack <txid>...` | yes | as `send` | acknowledges envelopes read, one receipt per 64; one whose payment is not taken only with `-force` |
 | `internalize <txid>` | yes | as `list`, and `chain`, `settle` | takes the payment inside an envelope into the wallet, then acknowledges it |
 | `history` | yes | `office`, `history_host`, `header_url`, `chain`, `settle` | the priced question: pays the host's 402 from the pool, prints what the host keeps that is no longer open; one page, or every page with `-all`. One payment a question, at most `-max-sats`, and at most `-budget` in all |
 | `terms [URL]` | no | `history_host` or URL | prints a host's terms document |
@@ -273,6 +274,22 @@ a private key: the wallet makes each again from its label. Each key's
 envelopes and receipts spend funding trees of its own; their fees come from
 the home's one pool. `keys` prints them.
 
+What the keys keep apart is limited. No key can be derived from another
+or from the identity key, so a key alone ties nothing together. But every
+key's funding trees are paid from the home's one pool: each tree's fee
+input and change are locked to the home's one fund key, and every carrier
+hands its recipient its tree. So two recipients who compare what they
+received can tell they hear from one sender, and anyone watching the chain
+can tie the trees to one home. A home that must keep two relationships
+apart uses two homes.
+
+Only the wallet that holds the home's root makes a key again. The home
+records each key's label; a home that is lost has lost that list, and the
+key with it, unless the principal's sealed index holds the entry (bcommon
+`principal`, committed by borg's `index` verbs). `doctor` flags a key whose
+entry is still only queued, or not queued at all; every command that
+spends queues a key that is missing.
+
 ## Sending
 
 ```console
@@ -325,8 +342,8 @@ Atomic BEEF in the encrypted message. Its fee coin is spent, and its change
 is held in the pool until the payment mines. The recipient internalizes it,
 which broadcasts it, until an hour before the envelope expires. A sender
 may spend the coin elsewhere only once `now` is more than an hour past
-`expires` and the payment has not mined (spec section 10); this version of
-the command does not reclaim.
+`expires` and the payment has not mined (spec section 10): `bbox reclaim`
+does it (Reclaiming a payment, below).
 
 On the plane an object is submitted once to the facade. The facade's
 answer is not a host's: it says "nothing admitted" for a duplicate and for
@@ -374,7 +391,9 @@ the invoice is attached
 question names a box or a sender, never both) and `-office OFFICE`. They
 read as every key of the home a message may be to: its identity, the
 office's key when the office is one it made, and each key it keeps for a
-recipient (a reply comes to that key); `-to KEY` reads as that one key.
+recipient (a reply comes to that key), that key in the office asked and,
+with no `-office`, in every office the home wrote in under it; `-to KEY`
+reads as that one key.
 `list -to` may name another key, to list its open envelopes, which are
 public; `read` decrypts, so its `-to` names a key of the home. `ack`
 acknowledges each envelope as the key it was read as. Every host in `hosts` is asked the same question, page after page
@@ -428,7 +447,12 @@ headers) and shown as acceptable or refused with its label, and is taken
 only by `internalize`. Everything someone else wrote (the body, the
 references, the box, the office) is filtered before it reaches the terminal
 (bcommon `termsafe`): control characters, escape sequences, and
-bidirectional and zero-width characters are removed. What is read is
+bidirectional and zero-width characters are removed. A line wider than 512
+columns is cut, and so is a message past 200 lines; each cut is marked
+where it falls (`[line 2 cut at 512 columns; ...]`), never silent, since a
+cut key or base64 blob read as whole is wrong data. `read -raw TXID > FILE`
+writes the exact bytes of that message's body and nothing else; it refuses
+to write to a terminal, since the bytes are not filtered. What is read is
 recorded in the home.
 
 ```console
@@ -441,7 +465,9 @@ $ bbox ack -all
 receipt is a carrier on one of the home's funding outputs, so a recipient
 that acknowledges needs a funded home. Every host that applies it stops
 answering those envelopes to the free questions; it keeps them, for as long
-as its policy says, for the priced history.
+as its policy says, for the priced history. An envelope whose payment is
+not yet taken is left out, by txid as by `-all`: `internalize` takes the
+payment and acknowledges it. `ack -force TXID` acknowledges it without.
 
 ```console
 $ bbox internalize 3f9a...c410
@@ -466,11 +492,30 @@ checked again against the headers, as a host's answer is. `ack -all`
 leaves such an envelope out, and names it.
 
 A payment to one of the home's context keys (an office's, or a key kept
-for a recipient) is read and checked, and not yet taken: the pool takes a
-payment through bcommon's `purse`, which holds the home's identity alone.
-`internalize` refuses it (exit 2) and says so; until bcommon has an embedded
-wallet over a key held in memory, a sender who pays asks for the
-recipient's identity key and sends with `-identity`.
+for a recipient) is taken the same way, as that key: its outputs join the
+one pool locked to keys the context key derives, and the home spends them
+like any other coin.
+
+## Reclaiming a payment
+
+```console
+$ bbox reclaim
+8b0e...12fa: not yet; its payment may be reclaimed after 2026-12-22T10:00:00Z
+reclaimed the payment of 41c7...0e9d: 77aa...31b2 mined at height 1733, 4900 sat back in the pool, 95000 sat of held change released
+```
+
+A payment the recipient never took is spent back to the home's fund key,
+once more than an hour has passed since its envelope expired, and only
+while the chain view, mempool included, shows each of its coins unspent
+and does not know the payment (spec section 10). A missing receipt is
+never the evidence. The payment's change, held in the pool until the
+payment mined, is released, and the reclaim's output joins the pool once
+it mines. With txids, only those envelopes; with none, every payment the
+home sent that may be reclaimed now. A payment the recipient took is
+reported and left. The reclaim is recorded before it is sent, so running it
+again after a stop sends the same transaction. An envelope sent before
+0.11.0 does not record the coins its payment spends, and cannot be
+reclaimed by this command.
 
 ## Retracting
 
