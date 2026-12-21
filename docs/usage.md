@@ -650,7 +650,7 @@ coins: one transaction spending both would tie that key to the home on the
 chain, the link the keys exist to avoid. `withdraw -key KEY` (the key or
 its label) pays that key's mined coins alone, every one less the fee, in a
 transaction of its own sent as from that key (the wallet sees that key as
-the BRC-29 sender); it has no change and takes no `-sats`. `-key all` does
+the BRC-29 sender); it has no change and takes no `-sats`. `-key all` (the identity key included) does
 the same for each key holding coin, one transaction per key, so no
 withdrawal joins two keys. `-key` also names the home's identity key, for
 a payment to it an embedded home took into its pool. A plain `withdraw`

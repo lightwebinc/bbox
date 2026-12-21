@@ -76,6 +76,10 @@ func (g *global) derive(ctx context.Context, h *home, label string) (*persona, e
 	if p, ok := h.keys[label]; ok {
 		return p, nil
 	}
+	if label == "all" {
+		// withdraw -key all names every key: no key may be labelled so
+		return nil, usage("no key may be labelled %q", label)
+	}
 	k, err := contextkey.Derive(ctx, h.e.Wallet(), g.cfg.Originator, label)
 	if err != nil {
 		return nil, err

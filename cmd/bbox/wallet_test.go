@@ -792,7 +792,12 @@ func TestWithdrawContextKey(t *testing.T) {
 	if !strings.Contains(r.stdout, "from 2 coin of key "+okeys[0]) || len(took()) != 0 {
 		t.Fatalf("a -key preview:\n%s", r.stdout)
 	}
-	r = h.must("bob", "", "withdraw", "-wallet", url, "-key", okeys[0], "-yes")
+	// by its label, with two keys holding coin: only that key's coins
+	label, err := officeLabel(offices[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = h.must("bob", "", "withdraw", "-wallet", url, "-key", label, "-yes")
 	if !strings.Contains(r.stdout, "the wallet took withdrawal") || len(took()) != 1 || took()[0] >= 10000 || took()[0] < 9900 {
 		t.Fatalf("withdraw -key:\n%s\n%s (took %v)", r.stdout, r.stderr, took())
 	}
@@ -826,5 +831,48 @@ func TestWithdrawContextKey(t *testing.T) {
 			t.Fatalf("withdrawal %s joins keys %v", w.Txid, owners)
 		}
 	}
-	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-key", "all", "-yes"), exitRefused, "no context key")
+	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-key", "all", "-yes"), exitRefused, "no key of this home")
+}
+
+// A -key withdrawal a run recorded and stopped before sending is sent by
+// the next -key withdrawal, first.
+func TestWithdrawKeyStoppedRun(t *testing.T) {
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	d, url := h.deskWallet("keyholder")
+	h.identity("alice")
+	h.identity("bob")
+	r := h.must("bob", "", "office", "new", "post")
+	office := officeLine.FindStringSubmatch(r.stdout)[1]
+	okey := keyLine.FindStringSubmatch(r.stdout)[1]
+	h.a.Carry(office)
+	h.b.Carry(office)
+	for i := 0; i < 2; i++ {
+		tx := h.send("alice", office+"/"+okey, "a coffee", "-pay", "5000")
+		h.must("bob", "", "-office", office, "read", tx)
+		h.must("bob", "", "-office", office, "internalize", tx, "-no-ack")
+	}
+	func() {
+		testKill = func(string) { panic("stopped") }
+		defer func() {
+			testKill = nil
+			if recover() == nil {
+				t.Fatal("the run was not stopped")
+			}
+		}()
+		h.run("bob", "", "withdraw", "-wallet", url, "-key", okey, "-yes")
+	}()
+	st := h.state("bob")
+	n := st.Withdrawals[len(st.Withdrawals)-1]
+	if n.Sent || n.Sender != okey || h.chain.Tx(n.Txid) != nil {
+		t.Fatalf("stopped before sending: %+v", n)
+	}
+	r = h.run("bob", "", "withdraw", "-wallet", url, "-key", okey, "-yes")
+	if !strings.Contains(r.stderr, "withdrawal "+n.Txid+" was recorded and not sent: sending it") || h.chain.Tx(n.Txid) == nil {
+		t.Fatalf("the next run:\n%s\n%s", r.stdout, r.stderr)
+	}
+	h.must("bob", "", "withdraw", "-wallet", url, "-redeliver", n.Txid)
+	if _, _, _, took := d.counts(); len(took) != 1 {
+		t.Fatalf("took %v", took)
+	}
 }

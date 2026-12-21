@@ -53,7 +53,7 @@ them in one transaction would tie that key to the home on the chain.
 -key KEY (the key, or its label) withdraws that key's mined coins alone,
 in a transaction of their own, signed and sent as from that key: the
 wallet sees that key as the payment's sender. -key all does the same for
-each key holding coin, one transaction per key, so no transaction joins
+each key holding coin, the identity key included, one transaction per key, so no transaction joins
 two keys. -key names the home's identity key too, for a payment to it the
 home took into its pool. A -key withdrawal pays every coin of the key,
 less the fee, and has no change: it takes no -sats.
@@ -293,14 +293,19 @@ func (wd *withdrawer) keyCoins() int {
 func (wd *withdrawer) keySources(ctx context.Context, key string) ([]source, error) {
 	var keys []string
 	if key == "all" {
+		// every context key, and the identity (a payment to it the home
+		// took): each in a transaction of its own
 		for k := range wd.h.root.Keys {
 			if len(wd.keyOwned(k)) > 0 {
 				keys = append(keys, k)
 			}
 		}
 		sort.Strings(keys)
+		if id := wd.h.root.Identity; len(wd.keyOwned(id)) > 0 {
+			keys = append([]string{id}, keys...)
+		}
 		if len(keys) == 0 {
-			return nil, refused("no context key of this home holds mined coin to withdraw")
+			return nil, refused("no key of this home holds mined coin to withdraw")
 		}
 	} else {
 		k := key
@@ -456,7 +461,7 @@ func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, rec
 		return refused("no mined %s to withdraw; pool %d output(s), %d sat", src.what, e.Pool.Count(), e.Pool.Balance())
 	case len(coins) == 0:
 		return refused("the pool holds no free coin to withdraw (funding trees, payments in envelopes, coin taken by a command, and coin waiting for a block stay); pool %d output(s), %d sat", e.Pool.Count(), e.Pool.Balance())
-	case sats == 0 && total <= fee+dust:
+	case sats == 0 && total < fee+dust:
 		return refused("the %s, %d satoshis, does not pay its own fee of %d satoshis", src.what, total, fee)
 	case sats != 0 && !covers(total, sats, fee):
 		return refused("the free coin, %d satoshis, cannot pay %d satoshis and the fee of %d", total, sats, fee)
