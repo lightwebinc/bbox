@@ -3,6 +3,24 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.14.0 - 2026-12-21
+
+### Added
+
+- `withdraw -key KEY` pays the mined coins a payment to one context key
+  (an office's, or a key kept for one recipient) brought into the pool
+  back to the wallet, BRC-29, in a transaction of their own sent as from
+  that key; `-key all` does it for every key holding coin, one
+  transaction per key, so no withdrawal joins two keys on the chain.
+  Before, such coin left only by a send. `-key` also names the home's
+  identity key. A `-key` withdrawal pays every coin of the key, less the
+  fee, with no change, and takes no `-sats`.
+- A plain `withdraw` preview counts the keys' coins it leaves.
+
+### Changed
+
+- bcommon v0.60.0.
+
 ## 0.13.0 - 2026-12-20
 
 ### Fixed

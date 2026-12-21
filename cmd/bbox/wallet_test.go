@@ -737,3 +737,142 @@ func TestWithdrawFloorAndHugeSats(t *testing.T) {
 		t.Fatalf("fee_floor 100 and a withdrawal paid a fee of %d", fee)
 	}
 }
+
+// R192: a coin paid to a context key is not withdrawn with the fund key's
+// coins; withdraw -key pays it to the wallet in a transaction of its own,
+// sent as from that key, and -key all makes one transaction per key.
+func TestWithdrawContextKey(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	d, url := h.deskWallet("keyholder")
+	took := func() []uint64 { _, _, _, t := d.counts(); return t }
+	h.identity("alice")
+	h.identity("bob")
+	var offices, okeys []string
+	for _, name := range []string{"post", "shop"} {
+		r := h.must("bob", "", "office", "new", name)
+		offices = append(offices, officeLine.FindStringSubmatch(r.stdout)[1])
+		okeys = append(okeys, keyLine.FindStringSubmatch(r.stdout)[1])
+		h.a.Carry(offices[len(offices)-1])
+		h.b.Carry(offices[len(offices)-1])
+	}
+	for i := range offices {
+		for j := 0; j < 2; j++ {
+			tx := h.send("alice", offices[i]+"/"+okeys[i], "a coffee", "-pay", "5000")
+			h.must("bob", "", "-office", offices[i], "read", tx)
+			h.must("bob", "", "-office", offices[i], "internalize", tx, "-no-ack")
+		}
+	}
+	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-key", okeys[0], "-sats", "3000"), exitUsage, "no -sats")
+	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-key", strings.Repeat("02", 33)), exitUsage, "no key of this home")
+	h.chain.Mine()
+
+	keyed := func(k string) int {
+		g, _, _ := h.global("bob")
+		e, err := g.openWallet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, o := range e.Pool.Outputs() {
+			if o.Derivation != nil && o.Derivation.OwnerHex == k {
+				n++
+			}
+		}
+		return n
+	}
+	if keyed(okeys[0]) != 2 || keyed(okeys[1]) != 2 {
+		t.Fatalf("keyed coins %d %d, want 2 2", keyed(okeys[0]), keyed(okeys[1]))
+	}
+	if r := h.must("bob", "", "withdraw", "-wallet", url); !strings.Contains(r.stdout, "4 mined coin(s) paid to the home's keys are not counted") {
+		t.Fatalf("a plain preview does not name the keys' coins:\n%s", r.stdout)
+	}
+	r := h.must("bob", "", "withdraw", "-wallet", url, "-key", okeys[0])
+	if !strings.Contains(r.stdout, "from 2 coin of key "+okeys[0]) || len(took()) != 0 {
+		t.Fatalf("a -key preview:\n%s", r.stdout)
+	}
+	// by its label, with two keys holding coin: only that key's coins
+	label, err := officeLabel(offices[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = h.must("bob", "", "withdraw", "-wallet", url, "-key", label, "-yes")
+	if !strings.Contains(r.stdout, "the wallet took withdrawal") || len(took()) != 1 || took()[0] >= 10000 || took()[0] < 9900 {
+		t.Fatalf("withdraw -key:\n%s\n%s (took %v)", r.stdout, r.stderr, took())
+	}
+	st := h.state("bob")
+	n := st.Withdrawals[len(st.Withdrawals)-1]
+	if n.Sender != okeys[0] || n.Change != nil || len(n.Coins) != 2 {
+		t.Fatalf("withdrawal record: sender %s change %v coins %d", n.Sender, n.Change, len(n.Coins))
+	}
+	if keyed(okeys[0]) != 0 || keyed(okeys[1]) != 2 {
+		t.Fatal("withdraw -key took another key's coin, or left its own")
+	}
+	h.must("bob", "", "withdraw", "-wallet", url, "-redeliver", n.Txid)
+
+	// -key all: one transaction per key, never two keys in one.
+	r = h.must("bob", "", "withdraw", "-wallet", url, "-key", "all", "-yes")
+	if len(took()) != 3 || keyed(okeys[1]) != 0 {
+		t.Fatalf("withdraw -key all:\n%s\n%s (took %v)", r.stdout, r.stderr, took())
+	}
+	for _, w := range h.state("bob").Withdrawals {
+		tx := h.chain.Tx(w.Txid)
+		if tx == nil {
+			t.Fatalf("withdrawal %s not on chain", w.Txid)
+		}
+		owners := map[string]bool{}
+		for _, c := range w.Coins {
+			if c.Derivation != nil {
+				owners[c.Derivation.OwnerHex] = true
+			}
+		}
+		if len(owners) > 1 {
+			t.Fatalf("withdrawal %s joins keys %v", w.Txid, owners)
+		}
+	}
+	h.want(h.run("bob", "", "withdraw", "-wallet", url, "-key", "all", "-yes"), exitRefused, "no key of this home")
+}
+
+// A -key withdrawal a run recorded and stopped before sending is sent by
+// the next -key withdrawal, first.
+func TestWithdrawKeyStoppedRun(t *testing.T) {
+	h := newHarness(t)
+	delete(h.env, "BBOX_SEND_FROM")
+	d, url := h.deskWallet("keyholder")
+	h.identity("alice")
+	h.identity("bob")
+	r := h.must("bob", "", "office", "new", "post")
+	office := officeLine.FindStringSubmatch(r.stdout)[1]
+	okey := keyLine.FindStringSubmatch(r.stdout)[1]
+	h.a.Carry(office)
+	h.b.Carry(office)
+	for i := 0; i < 2; i++ {
+		tx := h.send("alice", office+"/"+okey, "a coffee", "-pay", "5000")
+		h.must("bob", "", "-office", office, "read", tx)
+		h.must("bob", "", "-office", office, "internalize", tx, "-no-ack")
+	}
+	func() {
+		testKill = func(string) { panic("stopped") }
+		defer func() {
+			testKill = nil
+			if recover() == nil {
+				t.Fatal("the run was not stopped")
+			}
+		}()
+		h.run("bob", "", "withdraw", "-wallet", url, "-key", okey, "-yes")
+	}()
+	st := h.state("bob")
+	n := st.Withdrawals[len(st.Withdrawals)-1]
+	if n.Sent || n.Sender != okey || h.chain.Tx(n.Txid) != nil {
+		t.Fatalf("stopped before sending: %+v", n)
+	}
+	r = h.run("bob", "", "withdraw", "-wallet", url, "-key", okey, "-yes")
+	if !strings.Contains(r.stderr, "withdrawal "+n.Txid+" was recorded and not sent: sending it") || h.chain.Tx(n.Txid) == nil {
+		t.Fatalf("the next run:\n%s\n%s", r.stdout, r.stderr)
+	}
+	h.must("bob", "", "withdraw", "-wallet", url, "-redeliver", n.Txid)
+	if _, _, _, took := d.counts(); len(took) != 1 {
+		t.Fatalf("took %v", took)
+	}
+}
