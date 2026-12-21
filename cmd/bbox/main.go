@@ -53,6 +53,7 @@ identity (a home):
   fund -pay SATS [-wallet URL] have your BRC-100 wallet on this machine pay
                                the home, and import that payment
   withdraw [-sats N] [-yes]    pay the pool's free coin back to that wallet
+  withdraw -key KEY|all [-yes] pay one context key's coin back (one tx a key)
   fund [-blocks N] [-rescan]   coinbase: only on a regtest chain you run
                                (development and tests)
   office new <name>            create an office: <name>_<random suffix>, its topic,

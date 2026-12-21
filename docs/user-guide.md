@@ -144,7 +144,9 @@ machine, `bbox fund -pay 20000 -wallet json+http://127.0.0.1:3321` asks it
 to pay the fund address (it may ask you to approve) and takes the payment
 at once. `bbox withdraw -wallet ...` shows what it would pay back to that
 wallet, and `withdraw -yes` pays it: only coin that is mined and free, to
-the wallet's own key. Set `wallet_url` to skip the flag. To keep the
+the wallet's own key. Coin paid to one of your context keys goes back
+with `withdraw -key KEY -yes` (or `-key all`), one transaction per key,
+so the keys stay unlinked on the chain. Set `wallet_url` to skip the flag. To keep the
 identity key itself in that wallet, set `wallet = wire:<URL>` before
 `bbox init`, and check the identity it prints against the one your
 wallet shows before you answer `y`; the home then holds only its coin pool

@@ -49,7 +49,7 @@ variables.
 | `fund -txid TXID` | yes | `chain`, `header_url` (defaults on main and test) | imports a payment you sent from your own wallet to the fund address, once it is mined and its proof checks: how a home on mainnet or testnet is funded |
 | `fund -beef FILE\|-` | yes | `header_url` | imports that payment as the BEEF your wallet hands over, with no lookup; one not mined yet is held until it mines, or refused with `-mined-only` |
 | `fund -pay SATS [-wallet URL]` | yes | `header_url`; a BRC-100 wallet on this machine | has your BRC-100 wallet pay the fund address and imports what it answers, as `fund -beef` does ([below](#your-own-brc-100-wallet)) |
-| `withdraw [-sats N] [-yes]` | yes | `chain`, `settle`, `header_url`; that wallet | pays the pool's free coin back to that wallet: a preview without `-yes`; `-redeliver TXID` hands an earlier withdrawal over again |
+| `withdraw [-sats N \| -key KEY\|all] [-yes]` | yes | `chain`, `settle`, `header_url`; that wallet | pays the pool's free coin back to that wallet (`-key`: one context key's coins, one transaction per key): a preview without `-yes`; `-redeliver TXID` hands an earlier withdrawal over again |
 | `fund [-blocks N] [-batch N] [-rescan]` | yes | `rpc`, `chain = asset:URL` | coinbase: only on a regtest chain you run (development and tests). Mines coinbase to the fund address through `generatetoaddress`, or with `-rescan` re-reads recent blocks for coinbase the pool lacks. Refused on network `main` |
 | `office new <name>` | optional | nothing | draws the 10-letter random suffix; prints the office, its topic, and the host's `BBOX_OFFICES` line |
 | `office list` | yes | nothing | the offices this home created |
@@ -645,10 +645,16 @@ the change. Without `-yes` it prints what it would pay and spends nothing.
 A coin the network refused to spend, or the chain shows spent elsewhere,
 is kept out of the pool and listed by `doctor` as `KEPT OUT`.
 
-A coin paid to a context key is never withdrawn: one transaction spending
-it with the fund key's coins would tie that key to the home on the chain,
-the link the keys exist to avoid. The home's sends spend it, on that key's
-own trees.
+A coin paid to a context key is never withdrawn with the fund key's
+coins: one transaction spending both would tie that key to the home on the
+chain, the link the keys exist to avoid. `withdraw -key KEY` (the key or
+its label) pays that key's mined coins alone, every one less the fee, in a
+transaction of its own sent as from that key (the wallet sees that key as
+the BRC-29 sender); it has no change and takes no `-sats`. `-key all` does
+the same for each key holding coin, one transaction per key, so no
+withdrawal joins two keys. `-key` also names the home's identity key, for
+a payment to it an embedded home took into its pool. A plain `withdraw`
+preview counts the keys' coins it leaves.
 
 A withdrawal is recorded in the home's state (`withdrawals`) before its
 coins leave the pool and before it is sent, and a copy is written to

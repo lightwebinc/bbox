@@ -32,6 +32,7 @@ import (
 )
 
 const withdrawHelp = `usage: bbox withdraw [-wallet URL] [-sats N] [-yes]
+       bbox withdraw -key KEY|LABEL|all [-wallet URL] [-yes]
        bbox withdraw -redeliver TXID [-wallet URL]
 
 Pay this home's free coin back to its BRC-100 wallet: -wallet URL, config
@@ -47,9 +48,15 @@ not mined yet stay. With no -sats every free coin is paid, less the fee;
 -sats N pays N and keeps the change, which is spendable once it mines.
 
 A coin paid to one of the home's context keys (an office's, or a key kept
-for one recipient) is never withdrawn: spending it in one transaction with
-the fund key's coins would tie that key to the home on the chain. Such a
-coin is spent by the home's sends, which fund that key's own trees.
+for one recipient) is never withdrawn with the fund key's coins: spending
+them in one transaction would tie that key to the home on the chain.
+-key KEY (the key, or its label) withdraws that key's mined coins alone,
+in a transaction of their own, signed and sent as from that key: the
+wallet sees that key as the payment's sender. -key all does the same for
+each key holding coin, one transaction per key, so no transaction joins
+two keys. -key names the home's identity key too, for a payment to it the
+home took into its pool. A -key withdrawal pays every coin of the key,
+less the fee, and has no change: it takes no -sats.
 
 Without -yes it prints what it would pay and spends nothing. With -yes the
 withdrawal is recorded in the home's state before its coins leave the pool
@@ -127,15 +134,22 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 	sats := fs.Uint64("sats", 0, "pay this many satoshis and keep the change (default every free coin, less the fee)")
 	yes := fs.Bool("yes", false, "pay; without it, print what would be paid and spend nothing")
 	redeliver := fs.String("redeliver", "", "hand an earlier withdrawal to the wallet again, by its txid; spends nothing new")
+	key := fs.String("key", "", "withdraw the coins paid to this context key (its key or label, or all: one transaction per key), never with another key's")
 	fs.BoolVar(&g.walletAny, "wallet-any", false, "on a home pinned to a wallet, pay another wallet (warns)")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
 		return usage("withdraw takes flags only: it pays the home's own wallet, never an address or a key")
 	}
+	if *key != "" && *sats != 0 {
+		return usage("-key pays every coin of the key, less the fee: it takes no -sats (change would need a key of its own)")
+	}
 	if *redeliver != "" {
 		if *sats != 0 || *yes {
 			return usage("-redeliver spends nothing new: it takes no -sats and no -yes")
+		}
+		if *key != "" {
+			return usage("-redeliver takes no -key: the withdrawal names its key")
 		}
 		if !txidPattern.MatchString(*redeliver) {
 			return usage("-redeliver takes a txid: 64 lowercase hex digits")
@@ -209,7 +223,108 @@ func cmdWithdraw(ctx context.Context, g *global, args []string) error {
 			return err
 		}
 	}
-	return wd.withdraw(ctx, w, url, recipient, *sats, *yes)
+	if *key == "" {
+		src, err := wd.fundSource()
+		if err != nil {
+			return err
+		}
+		if err := wd.withdraw(ctx, w, url, recipient, *sats, *yes, src); err != nil {
+			return err
+		}
+		if n := wd.keyCoins(); n > 0 && !*yes {
+			_, _ = fmt.Fprintf(g.stdout, "%d mined coin(s) paid to the home's keys are not counted: withdraw -key KEY (or -key all) pays them, one key per transaction\n", n)
+		}
+		return nil
+	}
+	srcs, err := wd.keySources(ctx, *key)
+	if err != nil {
+		return err
+	}
+	for _, src := range srcs {
+		if err := wd.withdraw(ctx, w, url, recipient, 0, *yes, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// source is what one withdrawal pays from: the coins, and the key that
+// signs for them and is the payment's sender. A fund source pays the fund
+// key's coins and may keep change; a key source pays one key's derived
+// coins, all of them, with no change.
+type source struct {
+	what   string
+	signer *bwallet.Signer
+	coins  []bwallet.Output
+	fund   bool
+}
+
+// fundSource is the fund key's free coin.
+func (wd *withdrawer) fundSource() (source, error) {
+	free, err := wd.free()
+	return source{what: "free coin", signer: wd.h.e.Signer(), coins: free, fund: true}, err
+}
+
+// keyOwned are the pool's mined, mature coins a payment to the key owner
+// locked to a key it derives. Largest first.
+func (wd *withdrawer) keyOwned(owner string) []bwallet.Output {
+	var out []bwallet.Output
+	for _, o := range wd.h.e.Pool.Outputs() {
+		if !o.Unproven && o.Derivation != nil && o.Derivation.OwnerHex == owner && o.Spendable(wd.tip) {
+			out = append(out, o)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Satoshis > out[j].Satoshis })
+	return out
+}
+
+// keyCoins counts the mined coins of every context key of the home.
+func (wd *withdrawer) keyCoins() int {
+	n := 0
+	for k := range wd.h.root.Keys {
+		n += len(wd.keyOwned(k))
+	}
+	return n
+}
+
+// keySources are the sources -key names: one key (its hex, its label, or
+// the home's identity), or with all, each context key holding coin, in the
+// order of their keys.
+func (wd *withdrawer) keySources(ctx context.Context, key string) ([]source, error) {
+	var keys []string
+	if key == "all" {
+		for k := range wd.h.root.Keys {
+			if len(wd.keyOwned(k)) > 0 {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		if len(keys) == 0 {
+			return nil, refused("no context key of this home holds mined coin to withdraw")
+		}
+	} else {
+		k := key
+		if st := wd.h.root.ByLabel(key); st != nil && st != wd.h.root {
+			k = st.Identity
+		}
+		keys = []string{k}
+	}
+	var out []source
+	for _, k := range keys {
+		p, err := wd.g.holding(ctx, wd.h, k)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, usage("-key %s: no key of this home is that key or has that label", k)
+		}
+		what := "coin of key " + k
+		if p.label != "" {
+			what += " (" + p.label + ")"
+		}
+		out = append(out, source{what: what, signer: p.signer, coins: wd.keyOwned(k)})
+	}
+	return out, nil
 }
 
 // free are the pool's coins a withdrawal may pay: mined, mature, and
@@ -313,12 +428,10 @@ func covers(total, sats, fee uint64) bool {
 }
 
 // withdraw builds, records, sends and hands over one withdrawal.
-func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, recipient string, sats uint64, yes bool) error {
+func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, recipient string, sats uint64, yes bool, src source) error {
 	g, e := wd.g, wd.h.e
-	free, err := wd.free()
-	if err != nil {
-		return err
-	}
+	free := src.coins
+	var err error
 	policy := wd.fees
 	dust := policy.Dust
 	if dust == 0 {
@@ -339,10 +452,12 @@ func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, rec
 		}
 	}
 	switch {
+	case len(coins) == 0 && !src.fund:
+		return refused("no mined %s to withdraw; pool %d output(s), %d sat", src.what, e.Pool.Count(), e.Pool.Balance())
 	case len(coins) == 0:
 		return refused("the pool holds no free coin to withdraw (funding trees, payments in envelopes, coin taken by a command, and coin waiting for a block stay); pool %d output(s), %d sat", e.Pool.Count(), e.Pool.Balance())
 	case sats == 0 && total <= fee+dust:
-		return refused("the free coin, %d satoshis, does not pay its own fee of %d satoshis", total, fee)
+		return refused("the %s, %d satoshis, does not pay its own fee of %d satoshis", src.what, total, fee)
 	case sats != 0 && !covers(total, sats, fee):
 		return refused("the free coin, %d satoshis, cannot pay %d satoshis and the fee of %d", total, sats, fee)
 	}
@@ -351,21 +466,21 @@ func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, rec
 		pay = total - fee
 	}
 	if !yes {
-		_, _ = fmt.Fprintf(g.stdout, "would pay %d satoshis from %d free coin(s) to the wallet at %s (identity %s) as a BRC-29 payment, fee about %d satoshis\n", pay, len(coins), url, recipient, fee)
+		_, _ = fmt.Fprintf(g.stdout, "would pay %d satoshis from %d %s(s) to the wallet at %s (identity %s) as a BRC-29 payment, fee about %d satoshis\n", pay, len(coins), src.what, url, recipient, fee)
 		_, _ = fmt.Fprintln(g.stdout, "nothing was spent: run again with -yes")
 		if n := len(e.Pool.UnprovenTxids()); n > 0 {
 			_, _ = fmt.Fprintf(g.stdout, "coin from %d transaction(s) not mined yet is not counted\n", n)
 		}
 		return nil
 	}
-	n := state.Withdrawal{Wallet: url, Recipient: recipient, Sender: e.Signer().IdentityHex(), At: time.Now().UTC().Format(time.RFC3339)}
+	n := state.Withdrawal{Wallet: url, Recipient: recipient, Sender: src.signer.IdentityHex(), At: time.Now().UTC().Format(time.RFC3339)}
 	if n.Prefix, err = derivationToken(); err != nil {
 		return err
 	}
 	if n.Suffix, err = derivationToken(); err != nil {
 		return err
 	}
-	dest, err := e.Signer().PaymentDestination(ctx, recipient, n.Prefix, n.Suffix)
+	dest, err := src.signer.PaymentDestination(ctx, recipient, n.Prefix, n.Suffix)
 	if err != nil {
 		return err
 	}
@@ -375,8 +490,15 @@ func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, rec
 		if err != nil {
 			return err
 		}
+		u := src.signer.FundUnlocker()
+		if o.Derivation != nil {
+			if o.Derivation.OwnerHex != src.signer.IdentityHex() {
+				return fmt.Errorf("coin %s belongs to key %s, not %s: nothing is spent", o.Outpoint(), o.Derivation.OwnerHex, src.signer.IdentityHex())
+			}
+			u = src.signer.DerivedUnlocker(o.Derivation)
+		}
 		tx.AddInput(&transaction.TransactionInput{SourceTXID: p.TxID(), SourceTxOutIndex: o.Vout, SourceTransaction: p,
-			SequenceNumber: transaction.MaxTxInSequenceNum, UnlockingScriptTemplate: e.Signer().FundUnlocker()})
+			SequenceNumber: transaction.MaxTxInSequenceNum, UnlockingScriptTemplate: u})
 	}
 	tx.AddOutput(&transaction.TransactionOutput{Satoshis: pay, LockingScript: dest})
 	change, err := e.Signer().FundScript()
@@ -395,7 +517,7 @@ func (wd *withdrawer) withdraw(ctx context.Context, w wallet.Interface, url, rec
 	}
 	if sats == 0 {
 		if total < fee+dust {
-			return refused("the free coin, %d satoshis, does not pay its own fee of %d satoshis", total, fee)
+			return refused("the %s, %d satoshis, does not pay its own fee of %d satoshis", src.what, total, fee)
 		}
 		tx.Outputs[0].Satoshis = total - fee
 	} else {
