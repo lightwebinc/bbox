@@ -19,6 +19,8 @@ verifies every envelope against block headers it checks itself, and
 acknowledges with a signed receipt that every host applies. A payment can
 travel inside an envelope, unbroadcast, for the recipient to internalize.
 
+![A sender's encrypted envelope reaches every overlay host, and the recipient reads and verifies it from any of them](docs/figures/message-box.svg)
+
 > **The host.** The overlay host we run is [overlay-engine](https://github.com/lightwebinc/overlay-engine), the Go overlay host: it mounts this repository's Go module, `module/`, written to bcommon's `module` contract, when `OVERLAY_MODULES` names `bbox` ([docs/host.md](docs/host.md#the-go-module)). The TypeScript host module under `host/` and the `bbox-host` image, which runs it on the TypeScript reference host, are frozen: bug fixes only, and new behavior goes to the Go module.
 
 ## Install
