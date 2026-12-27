@@ -193,7 +193,7 @@ var (
 	sentLine     = regexp.MustCompile(`(?m)^sent    ([0-9a-f]{64})$`)
 )
 
-// identity initialises and funds a home and returns its identity key.
+// identity initializes and funds a home and returns its identity key.
 func (h *harness) identity(name string) string {
 	h.t.Helper()
 	// A home on a wallet of its own asks before it pins the wallet's key.
