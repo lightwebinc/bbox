@@ -180,7 +180,7 @@ $ as alice send $BOB -m 'hello bob, from the quickstart' | tee sent.txt
 sent    8b0e…12fa
 office  post_uqkfzmhbwd
 to      03a1…77c2
-from    0247…e2aa
+from    02c6…9a1e
 box     inbox
 host http://host-a:8080: took 1 object(s), missed 0
 host http://host-b:8080: took 1 object(s), missed 0

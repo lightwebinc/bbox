@@ -627,7 +627,7 @@ func TestWalletPinHeld(t *testing.T) {
 	}
 }
 
-// R202, R205: a payment held until it mines becomes free coin for withdraw
+// A payment held until it mines becomes free coin for withdraw
 // with no send or read between, and fund -txid on the held payment takes it
 // in once it mines; fund -pay names its txid; a one-coin withdrawal pays the
 // rate, not the old 100 satoshi floor.
@@ -738,7 +738,7 @@ func TestWithdrawFloorAndHugeSats(t *testing.T) {
 	}
 }
 
-// R192: a coin paid to a context key is not withdrawn with the fund key's
+// A coin paid to a context key is not withdrawn with the fund key's
 // coins; withdraw -key pays it to the wallet in a transaction of its own,
 // sent as from that key, and -key all makes one transaction per key.
 func TestWithdrawContextKey(t *testing.T) {
