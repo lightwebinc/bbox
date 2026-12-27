@@ -28,7 +28,7 @@ import (
 // recorded nowhere, so the same transaction offered again is decided
 // afresh. The priced classes are refused on /lookup when Priced is set, as
 // a host that sells them refuses them there. Retention, restore and the
-// evidence cap are the real module's and are not modelled.
+// evidence cap are the real module's and are not modeled.
 type Host struct {
 	mu      sync.Mutex
 	chain   *Chain

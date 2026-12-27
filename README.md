@@ -51,6 +51,10 @@ $ bbox send 03a1...77c2 -m 'the invoice is attached'
 $ bbox list                                  # as the recipient
 ```
 
+A BRC-100 wallet on the same machine can pay the fund address instead
+(`bbox fund -pay`), take the coin back (`bbox withdraw`), and hold the
+home's identity key ([docs/usage.md](docs/usage.md#your-own-brc-100-wallet)).
+
 No node is needed. Every command reads the overlay hosts that carry your
 office from `~/.bbox/config` ([docs/configuration.md](docs/configuration.md));
 the chain services default to WhatsOnChain (headers, transactions, proofs,
@@ -103,9 +107,10 @@ data flow.
 
 ## Status
 
-Built: the command (`init`, `fund`, offices, sending, reading,
-acknowledging, retracting, the priced `history` question and a host's
-payee; [docs/usage.md](docs/usage.md)), the Go host module under `module/`
+Built: the command (`init`, `fund` and `withdraw`, a BRC-100 wallet
+included, offices and their keys, sending, reading, acknowledging,
+retracting, reclaiming an untaken payment, the priced `history` question
+and a host's payee; [docs/usage.md](docs/usage.md)), the Go host module under `module/`
 for overlay-engine, and the frozen TypeScript host module. The identifiers
 and record formats in [docs/frozen.md](docs/frozen.md) are signed and do not
 change.

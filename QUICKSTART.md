@@ -141,6 +141,9 @@ $ as bob office new post | tee office.txt
 office post_uqkfzmhbwd
 topic  tm_bbox_post_uqkfzmhbwd
 host   BBOX_OFFICES=post_uqkfzmhbwd
+key    02f1…3b07
+send   post_uqkfzmhbwd/02f1…3b07
+link   bfinger link add contact bbox:post_uqkfzmhbwd/02f1…3b07
 $ sed -n 's/^host *//p' office.txt > .env
 $ as payee payee key -out - >> .env
 ```
@@ -177,6 +180,7 @@ $ as alice send $BOB -m 'hello bob, from the quickstart' | tee sent.txt
 sent    8b0e…12fa
 office  post_uqkfzmhbwd
 to      03a1…77c2
+from    0247…e2aa
 box     inbox
 host http://host-a:8080: took 1 object(s), missed 0
 host http://host-b:8080: took 1 object(s), missed 0
@@ -237,9 +241,8 @@ settled 0e8f…4c21: 5 sat for history from 03a1b2c3d4e5
 `history` asked host-a's terms route over BRC-104; host-a answered 402 with
 its price, `bbox` paid it from bob's pool (BRC-105) and asked again, and
 host-a answered what it keeps that is no longer open. Host-a recorded the
-payment and did not broadcast it; until the payee settles it, bob could
-still spend those coins elsewhere. `payee settle` took it into the payee's
-wallet: checked, broadcast, mined, pooled.
+payment in its ledger, `payments.jsonl`, and `payee settle` took it into
+the payee's wallet: checked, broadcast, mined, pooled.
 
 With no arcade on the local chain, the host cannot take a payment on the
 network's word: it holds it for confirmation (`202 ERR_PAYMENT_HELD`), and
@@ -247,7 +250,6 @@ network's word: it holds it for confirmation (`202 ERR_PAYMENT_HELD`), and
 here; up to 10 minutes) and sends the same payment again, which buys the
 answer. The host sees it mine through the local chain's asset API
 (`BBOX_ASSET_URL` in compose.yaml).
-
 
 ### 7. Retract
 
@@ -273,7 +275,8 @@ $ docker compose --profile cli down -v
 - **The chain.** Point `asset`, `settle` and `header_url` at a node, a
   settlement leg and a header source you trust, set `network`, and fund
   each home with `bbox fund -txid` from a payment you send from your own
-  wallet to its fund address (the first section of this page). Every carrier, receipt and sweep is then paid for: a
+  wallet to its fund address (the first section of this page), or with
+  `bbox fund -pay` from a BRC-100 wallet on the same machine. Every carrier, receipt and sweep is then paid for: a
   funding tree of 32 outputs costs about 170 satoshis, and a sweep is
   one small transaction.
 - **The plane.** With a multicast plane, set `mode = plane` and `facade`:

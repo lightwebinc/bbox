@@ -30,7 +30,7 @@ flowchart LR
 
 | Component | Where | What it does |
 | --- | --- | --- |
-| `bbox` command | `cmd/bbox` | identity home, offices, send, list, read, ack, internalize, drop, history, payee settle, doctor |
+| `bbox` command | `cmd/bbox` | identity home, fund and withdraw (a BRC-100 wallet included), offices, keys, send, list, read, ack, internalize, drop, reclaim, history, payee settle, doctor |
 | Record codec | `boxrec` | the envelope and receipt records, the BRC-169 content, the plaintext and payment rules, the name grammars |
 | Publisher | `send` | seals, persists, mints funding trees, publishes and retracts, over one identity's home |
 | Reader | `reader` | asks every host the `ls_bbox` questions, verifies every answer against the caller's headers, applies the recipient's checks |
@@ -49,7 +49,9 @@ signatures, scripts and BEEF from
 1. **Funding.** `bbox init` creates a home with an identity key and an
    empty coin pool and prints a fund address. The user sends coin from
    their own wallet to it, and `bbox fund -txid` imports the mined payment
-   after checking its proof against the header source.
+   after checking its proof against the header source; or `bbox fund -pay`
+   has a BRC-100 wallet on the same machine pay it. With `wallet =
+   wire:<URL>` the identity key stays in that wallet.
 2. **A funding tree.** The first `send` mints a mined transaction of
    `tree_count` outputs (32 by default) from the pool through the
    settlement leg, and waits for its block. A new tree is minted ahead
@@ -90,9 +92,11 @@ signatures, scripts and BEEF from
 
 ## State
 
-The home (`~/.bbox`, mode 0700) holds `identity.json` (the key),
-`wallet.json` (the coin pool), `state.json` (trees, outbox, sent records,
-sweeps, read records) and a lock. Everything is written before it leaves
+The home (`~/.bbox`, mode 0700) holds `identity.json` (the key; on a home
+on a wallet of its own, a stub beside `keyholder.json`, which pins that
+wallet's identity key), `wallet.json` (the coin pool), `state.json` (trees,
+outbox, sent records, sweeps, read records, the labels of its keys,
+withdrawals), a lock and a lease. Everything is written before it leaves
 the machine, so a command that stops part way is finished by the next
 one; [usage.md](usage.md) has the recovery rules. A host keeps its own
 state directory ([host.md](host.md)).
@@ -101,9 +105,9 @@ state directory ([host.md](host.md)).
 
 `network` is `main`, `test` or `regtest`. It sets the fund address prefix
 and the proof-of-work floor a header source is held to. On `main` and
-`test` a home is funded only by importing a payment (`fund -txid` or
-`fund -beef`), and the chain services default to public ones, so no node
-is needed. On
+`test` a home is funded only by importing a payment (`fund -txid`,
+`fund -beef`, or `fund -pay` from a BRC-100 wallet), and the chain services
+default to public ones, so no node is needed. On
 `regtest` (the development sandbox) a home can also be funded by mining
 coinbase; coinbase: only on a regtest chain you run (development and
 tests).

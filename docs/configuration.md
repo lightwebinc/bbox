@@ -118,9 +118,9 @@ on a regtest chain you run, for development and tests).
 | `office` | none | the office identifier a command uses when it names none |
 | `originator` | `bbox` | the BRC-100 originator presented to the wallet |
 | `quorum` | `all` | how many of `hosts` must hold a carrier (an envelope or a receipt) for it to count as published: `all`, `majority`, `one`, or a number up to the host count. In unicast a host that took it counts; on the plane a host that answers it by lookup does. A sweep always needs every host |
+| `reclaim_chain` | none | a second chain view (`woc:main`, `asset:<URL>` of another node), independent of `chain` (another host and port, after its name is resolved): `reclaim` spends a payment's coins back only when both views show every coin unspent and the payment unknown. `reclaim -reclaim-chain SPEC` for one run; `reclaim -one-source` relies on `chain` alone, with a warning |
 | `rpc` | none | the node's JSON-RPC URL, used only by `fund` without `-txid` or `-beef` (coinbase: only on a regtest chain you run, for development and tests) |
 | `rpc_pass`, `rpc_user` | `bitcoin` | the node's basic auth, also for `settle = rpc:` |
-| `reclaim_chain` | none | a second chain view (`woc:main`, `asset:<URL>` of another node), independent of `chain` (another host and port, after its name is resolved): `reclaim` spends a payment's coins back only when both views show every coin unspent and the payment unknown. `reclaim -reclaim-chain SPEC` for one run; `reclaim -one-source` relies on `chain` alone, with a warning |
 | `send_from` | `relationship` | the key `send` writes from: `relationship`, a key the wallet makes for each recipient (`bbox/from/<recipient>`), or `identity`, the home's identity key as bbox 0.10 did. `send -identity` is `identity` for one send |
 | `settle` | `arcade:<network>` on main and test | the settlement leg for what is mined (funding trees, sweeps, a payment a recipient or a payee takes): `arcade:main`, `arcade:test`, `arcade:<url>`, `arc:<url>`, `rpc:<url>` or `tcp:<host:port>` (see [Chain services](#chain-services)) |
 | `timeout` | `15s` | bounds each request; `1s` to `5m` |
@@ -256,12 +256,17 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `send` | `-ref URL,SHA256,LENGTH[,KEY]` | none | a reference, repeatable, at most 32 |
 | `send` | `-expires DUR` | none; 24h with `-pay` | the envelope's life |
 | `send` | `-rate R` | 1 | envelopes a second at most |
+| `send` | `-identity` | `send_from` | send from the home's identity key, not the key kept for this recipient |
 | `send`, `ack` | `-tree-count N` | `tree_count` | outputs of a new funding tree |
 | `send`, `ack`, `history`, `list`, `read`, `internalize` | `-office OFFICE` | `office` | the office |
 | `ack` | `-all` | false | every envelope read and not yet acknowledged |
+| `ack` | `-force` | false | acknowledge an envelope whose payment is not taken |
 | `drop` | `-tree TXID`, `-yes` | none | sweep every output of a funding tree |
-| `list`, `read` | `-box BOX`, `-from KEY`, `-to KEY` | every box; any sender; this home | the view |
+| `reclaim` | `-reclaim-chain SPEC` | `reclaim_chain` | a second chain view, independent of `chain`, that must agree |
+| `reclaim` | `-one-source` | false | rely on `chain` alone, with a warning |
+| `list`, `read`, `internalize` | `-box BOX`, `-from KEY`, `-to KEY` | `box`, else every box; any sender; this home | the view |
 | `list` | `-fill` | false | copy each envelope a host lacks across to it |
+| `read` | `-raw` | false | write the exact bytes of one message's body, and nothing else, to a file or a pipe |
 | `internalize` | `-no-ack` | false | do not acknowledge the envelope |
 | `history` | `-at URL` | `history_host` | the host's terms route |
 | `history` | `-after CURSOR` | none | the page after `<created>:<txid>` |
@@ -269,6 +274,7 @@ Before the command: `bbox [global flags] <command> [flags]`.
 | `history` | `-max-sats N` | 1000 | the most one question is paid |
 | `history` | `-budget N` | 16000 | the most the command pays in all |
 | `withdraw` | `-sats N` | every free coin, less the fee | pay N and keep the change |
+| `withdraw` | `-key KEY\|all` | none | pay back the coins of one context key (its key or label), or of each key with `all`, one transaction per key |
 | `withdraw` | `-yes` | false | pay; without it, print what would be paid |
 | `withdraw` | `-redeliver TXID` | none | hand an earlier withdrawal to its wallet again; spends nothing new |
 | `payee key` | `-out FILE` | none | where `BBOX_PAYEE_KEY` is written (`-` for standard output) |

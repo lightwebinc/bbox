@@ -51,8 +51,9 @@ variables.
 | `fund -pay SATS [-wallet URL]` | yes | `header_url`; a BRC-100 wallet on this machine | has your BRC-100 wallet pay the fund address and imports what it answers, as `fund -beef` does ([below](#your-own-brc-100-wallet)) |
 | `withdraw [-sats N \| -key KEY\|all] [-yes]` | yes | `chain`, `settle`, `header_url`; that wallet | pays the pool's free coin back to that wallet (`-key`: one context key's coins, one transaction per key): a preview without `-yes`; `-redeliver TXID` hands an earlier withdrawal over again |
 | `fund [-blocks N] [-batch N] [-rescan]` | yes | `rpc`, `chain = asset:URL` | coinbase: only on a regtest chain you run (development and tests). Mines coinbase to the fund address through `generatetoaddress`, or with `-rescan` re-reads recent blocks for coinbase the pool lacks. Refused on network `main` |
-| `office new <name>` | optional | nothing | draws the 10-letter random suffix; prints the office, its topic, and the host's `BBOX_OFFICES` line |
-| `office list` | yes | nothing | the offices this home created |
+| `office new <name>` | optional | nothing | draws the 10-letter random suffix; prints the office, its topic, and the host's `BBOX_OFFICES` line; with a home, also the office's own key, the `OFFICE/KEY` a sender gives `send`, and the bfinger link line |
+| `office list` | yes | nothing | the offices this home created, each with its key |
+| `keys` | yes | nothing | the keys this home acts under: its identity, each office's key and each key kept for one recipient, with their labels |
 | `send <recipient> [box]` | yes | `office`; `facade` (plane) or `hosts` (unicast); `settle`, `chain`, `header_url` (defaults on main and test) | seals a message, with an optional payment and references, and publishes it |
 | `drop <txid>...` | yes | as `send` | retracts sent envelopes: sweeps their funding outputs, and publishes the sweep once it mines. Work an earlier command left unfinished does not stop it |
 | `reclaim [txid...]` | yes | as `send` | spends the coins of a payment the recipient did not take back to the home, more than an hour after its envelope expired, and releases its held change |
@@ -135,6 +136,9 @@ fund address is the home's funding key (`[1, "bbox message"]`, key id
 testnet address on `test` and `regtest`. A home is funded by sending coin
 from your own wallet to it and importing the payment with `fund -txid` or
 `fund -beef`, or with `fund -pay` from a BRC-100 wallet ([below](#your-own-brc-100-wallet)).
+`fund -blocks` mines coinbase to it (coinbase: only on a regtest chain you
+run, for development and tests), and refuses a mainnet address on a test
+network and every network `main`.
 
 ### One host at a time
 
@@ -173,9 +177,6 @@ no lease in the same moment can both succeed, and on a tree that is copied
 rather than shared a host sees the other's lease only once it has been
 copied. The rules are bcommon's
 [`homelock`](https://github.com/lightwebinc/bcommon/blob/main/docs/configuration.md#home-lock-homelock).
-`fund -blocks` mines coinbase to it (coinbase: only on a regtest chain you
-run, for development and tests), and refuses a mainnet address on a test
-network and every network `main`.
 
 The state is written before anything leaves the machine. A carrier is
 persisted, with the funding output it spends marked used, before it is

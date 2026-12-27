@@ -18,7 +18,7 @@ fund address 1Kq3...Vb7 (main)
 ```
 
 Send coin from your own wallet to the fund address (10,000 satoshis is
-about a thousand envelopes), wait for one confirmation, then import it:
+about fifteen hundred envelopes), wait for one confirmation, then import it:
 
 ```console
 $ bbox fund -txid 5e1f...77ab
@@ -38,6 +38,14 @@ A transaction that pays someone else is refused, and adds nothing:
 ```console
 $ bbox fund -txid 5285...5be6
 bbox: payment 5285...5be6 pays nothing to the fund address 1Kq3...Vb7
+```
+
+Or have a BRC-100 wallet on the same machine pay the fund address, and
+pay free coin back to it later ([usage.md](usage.md#your-own-brc-100-wallet)):
+
+```console
+$ bbox fund -pay 20000 -wallet json+http://127.0.0.1:3321
+$ bbox withdraw -wallet json+http://127.0.0.1:3321        # a preview; -yes pays
 ```
 
 Check everything at once; `doctor` reads only:
@@ -85,10 +93,13 @@ $ bbox office new support
 office support_qzxkvbmwtr
 topic  tm_bbox_support_qzxkvbmwtr
 host   BBOX_OFFICES=support_qzxkvbmwtr
+key    02f1...3b07
+send   support_qzxkvbmwtr/02f1...3b07
+link   bfinger link add contact bbox:support_qzxkvbmwtr/02f1...3b07
 ```
 
-Give senders your identity key and the office; give each host operator the
-`host` line.
+Give senders the `send` line (the office and its key); give each host
+operator the `host` line. `bbox keys` lists every key the home acts under.
 
 ## Send a message
 
@@ -141,6 +152,12 @@ $ bbox list -fill
 
 ```console
 $ bbox drop 8b0e...12fa
+```
+
+## Take back a payment the recipient never took
+
+```console
+$ bbox reclaim                            # an hour after its envelope expired
 ```
 
 ## Ask a priced question
